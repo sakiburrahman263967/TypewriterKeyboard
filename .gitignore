@@ -1,0 +1,7 @@
+rust/target/
+rust/Cargo.lock.bak
+build/
+.gradle/
+local.properties
+.idea/
+*.iml
