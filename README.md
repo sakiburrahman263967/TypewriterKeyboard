@@ -2,15 +2,15 @@
 
 <img src="docs/vellum-banner.svg" alt="Vellum — Voice &amp; Typewriter Keyboard" width="800">
 
-[![Release](https://img.shields.io/github/v/release/sakiburrahman263967/TypewriterKeyboard?style=for-the-badge&logo=github&logoColor=white)](https://github.com/sakiburrahman263967/TypewriterKeyboard/releases/tag/v0.1)
+[![Release](https://img.shields.io/github/v/release/sakiburrahman263967/Vellum?style=for-the-badge&logo=github&logoColor=white)](https://github.com/sakiburrahman263967/Vellum/releases/tag/v0.1)
 [![Kotlin](https://img.shields.io/badge/Kotlin-1.9.24-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](https://kotlinlang.org/)
 [![Rust](https://img.shields.io/badge/Rust-1.75+-DEA584?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Android](https://img.shields.io/badge/Android-minSdk%2026-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://developer.android.com/)
-[![CI](https://img.shields.io/badge/CI-GitHub%20Actions-2088FF?style=for-the-badge&logo=githubactions&logoColor=white)](https://github.com/sakiburrahman263967/TypewriterKeyboard/actions)
+[![CI](https://img.shields.io/badge/CI-GitHub%20Actions-2088FF?style=for-the-badge&logo=githubactions&logoColor=white)](https://github.com/sakiburrahman263967/Vellum/actions)
 
 **A typewriter keyboard for Android — with a voice-writing engine inside.**
 
-[⬇️ Download the APK](https://github.com/sakiburrahman263967/TypewriterKeyboard/releases/download/v0.1/app-debug.apk)
+[⬇️ Download the APK](https://github.com/sakiburrahman263967/Vellum/releases/download/v0.1/app-debug.apk)
 
 </div>
 
@@ -35,7 +35,7 @@ Built with **Kotlin + Rust**: the Rust core handles layouts, geometry, hit-testi
 
 ## 📥 Install
 
-1. Download the APK from the [v0.1 release](https://github.com/sakiburrahman263967/TypewriterKeyboard/releases/tag/v0.1).
+1. Download the APK from the [v0.1 release](https://github.com/sakiburrahman263967/Vellum/releases/tag/v0.1).
 2. **Uninstall any older build first** — each CI build is signed with a fresh debug key, so it won't install over the old one.
 3. Open the app → **"Enable keyboard"** → turn on Vellum, then pick it as your keyboard.
 4. Allow the **microphone permission** to use voice writing.
@@ -45,7 +45,7 @@ Built with **Kotlin + Rust**: the Rust core handles layouts, geometry, hit-testi
 ## 🛠️ Build from source
 
 1. Android Studio (Hedgehog+), NDK 26 installed.
-2. `rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android`
+2. `rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-androideabi x86_64-linux-android`
 3. Open this folder in Android Studio and Run — `cargoBuild` runs automatically (rust-android-gradle plugin).
 4. Rust tests without a phone: `cd rust && cargo test`
 
@@ -93,7 +93,11 @@ Synthesized with `tools/gen_sounds.py`. To use real typewriter recordings, drop 
 
 ## 👨‍💻 About me
 
-Hi, I'm **Sakibur Rahman** from Bangladesh 👋
+<div align="center">
+<img src="docs/name.svg" alt="Sakibur Rahman" width="520">
+</div>
+
+Hi, I'm **Sakibur Rahman** from Dhaka, Bangladesh 👋
 
 - 💻 **Computer Trainer** at Alamin Computer Training Center — teaching computer literacy, MS Office, typing and practical document work
 - 🌐 **Frontend Developer** — HTML, CSS, JavaScript, React, Tailwind CSS
