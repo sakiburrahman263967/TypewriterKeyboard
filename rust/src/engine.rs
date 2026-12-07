@@ -289,6 +289,25 @@ impl Engine {
             .collect()
     }
 
+    /// Small secondary legend per key (e.g. "!" above "1"). Empty when a key has
+    /// no distinct shifted symbol, or while shift is active.
+    pub fn sub_labels(&self) -> Vec<String> {
+        let shifted = self.shift != Shift::Off;
+        self.keys
+            .iter()
+            .map(|k| {
+                if k.kind == Kind::Char && !shifted {
+                    if let Some(s) = &k.shift {
+                        if *s != k.label.to_uppercase() {
+                            return s.clone();
+                        }
+                    }
+                }
+                String::new()
+            })
+            .collect()
+    }
+
     /// kind code in the low byte, bit 8 set for accent keys.
     pub fn kinds(&self) -> Vec<i32> {
         self.keys

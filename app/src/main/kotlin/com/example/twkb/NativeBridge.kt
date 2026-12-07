@@ -16,6 +16,7 @@ object NativeBridge {
     external fun nativeResize(h: Long, w: Float, hh: Float, top: Float, pad: Float): FloatArray
     external fun nativeRects(h: Long): FloatArray
     external fun nativeLabels(h: Long): Array<String>
+    external fun nativeSubLabels(h: Long): Array<String>
     external fun nativeKinds(h: Long): IntArray
     external fun nativeHitTest(h: Long, x: Float, y: Float): Int
     external fun nativePress(h: Long, idx: Int, nowMs: Long): String
@@ -48,6 +49,7 @@ class KbEngine {
         NativeBridge.nativeResize(h, w, hh, top, pad)
     fun rects(): FloatArray = NativeBridge.nativeRects(h)
     fun labels(): Array<String> = NativeBridge.nativeLabels(h)
+    fun subLabels(): Array<String> = NativeBridge.nativeSubLabels(h)
     fun kinds(): IntArray = NativeBridge.nativeKinds(h)
     fun hitTest(x: Float, y: Float): Int = NativeBridge.nativeHitTest(h, x, y)
     fun press(idx: Int, nowMs: Long): String = NativeBridge.nativePress(h, idx, nowMs)

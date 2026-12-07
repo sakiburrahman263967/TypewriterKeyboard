@@ -189,6 +189,25 @@ pub extern "system" fn Java_com_example_twkb_NativeBridge_nativePress(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeSubLabels(
+    mut env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+) -> jobjectArray {
+    let labels = eng(h).sub_labels();
+    let arr = match env.new_object_array(labels.len() as i32, "java/lang/String", JObject::null()) {
+        Ok(a) => a,
+        Err(_) => return null_mut(),
+    };
+    for (i, s) in labels.iter().enumerate() {
+        if let Ok(js) = env.new_string(s) {
+            let _ = env.set_object_array_element(&arr, i as i32, js);
+        }
+    }
+    arr.into_raw()
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeShiftState(
     _env: JNIEnv,
     _this: JObject,

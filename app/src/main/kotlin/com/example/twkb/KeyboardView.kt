@@ -4,8 +4,11 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
@@ -19,12 +22,10 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Typewriter-style keyboard modelled on a retro Bluetooth typewriter keyboard:
- * off-white body, round dished caps, a red key at the start of the top row, and
- * a raised housing on top with a black paper slot, a metal coil spring and a
- * black round knob at each end. On every key press the slot (with its coil and
- * knobs) dips down and springs back up; the coil scrolls as you type and
- * snaps back on Enter.
+ * Retro typewriter keyboard look: raised white disc keys (side wall, soft shadow,
+ * dished top, light grey capital legends with a tiny shifted symbol), a red key at
+ * the start of the top row, and a black ribbed coil in a slot on top that dips
+ * with every key press, scrolls while typing and snaps back on Enter.
  */
 class KeyboardView(
     context: Context,
@@ -34,40 +35,55 @@ class KeyboardView(
 ) : View(context) {
 
     private class Pal(
-        val body: Int, val cap: Int, val capSide: Int, val ring: Int, val text: Int,
-        val accent: Int, val accentSide: Int, val accentText: Int, val lock: Int,
-        val housing: Int, val housingEdge: Int,
-        val bar: Int, val barRim: Int, val coil: Int, val coilDark: Int,
+        val body: Int, val housingTop: Int, val housingBottom: Int, val housingEdge: Int,
+        val shadow: Int,
+        val capTop: Int, val capBottom: Int, val capSide: Int, val capEdge: Int, val capHi: Int,
+        val dishTop: Int, val dishBottom: Int,
+        val text: Int, val subText: Int,
+        val accentTop: Int, val accentBottom: Int, val accentSide: Int, val accentText: Int,
+        val lock: Int,
+        val slot: Int, val slotRim: Int, val coilBase: Int, val coilRib: Int, val coilShine: Int,
     )
 
     private val light = Pal(
-        body = 0xFFEFEDE8.toInt(), cap = 0xFFFCFBF8.toInt(), capSide = 0xFFD3CFC6.toInt(),
-        ring = 0xFFE3DFD6.toInt(), text = 0xFF3B3A38.toInt(),
-        accent = 0xFFD8352E.toInt(), accentSide = 0xFFA5231E.toInt(), accentText = 0xFFFFFFFF.toInt(),
-        lock = 0xFFFFD7D3.toInt(),
-        housing = 0xFFFCFBF8.toInt(), housingEdge = 0xFFD3CFC6.toInt(),
-        bar = 0xFF141416.toInt(), barRim = 0xFF3A3A40.toInt(),
-        coil = 0xFFB4B4BA.toInt(), coilDark = 0xFF55555B.toInt(),
+        body = 0xFFF1EFEB.toInt(),
+        housingTop = 0xFFFFFFFF.toInt(), housingBottom = 0xFFEDEBE6.toInt(), housingEdge = 0xFFD2CEC5.toInt(),
+        shadow = 0xFF7A6E5A.toInt(),
+        capTop = 0xFFFFFFFF.toInt(), capBottom = 0xFFF0EEEA.toInt(), capSide = 0xFFD9D5CC.toInt(),
+        capEdge = 0xFFE1DDD4.toInt(), capHi = 0xFFFFFFFF.toInt(),
+        dishTop = 0xFFEFEDE8.toInt(), dishBottom = 0xFFFFFFFF.toInt(),
+        text = 0xFF8C8A85.toInt(), subText = 0xFFABA8A1.toInt(),
+        accentTop = 0xFFE24A42.toInt(), accentBottom = 0xFFCB2F28.toInt(),
+        accentSide = 0xFF9E1F1A.toInt(), accentText = 0xFFFFFFFF.toInt(),
+        lock = 0xFFFFE3E0.toInt(),
+        slot = 0xFF0E0E10.toInt(), slotRim = 0xFF3A3A40.toInt(),
+        coilBase = 0xFF121214.toInt(), coilRib = 0xFF74747C.toInt(), coilShine = 0xFFB9B9C0.toInt(),
     )
     private val darkPal = Pal(
-        body = 0xFF0C0C0E.toInt(), cap = 0xFF2B2B30.toInt(), capSide = 0xFF161618.toInt(),
-        ring = 0xFF3A3A40.toInt(), text = 0xFFEDE8DA.toInt(),
-        accent = 0xFFD8352E.toInt(), accentSide = 0xFF8E1D19.toInt(), accentText = 0xFFFFFFFF.toInt(),
+        body = 0xFF0A0A0C.toInt(),
+        housingTop = 0xFF26262B.toInt(), housingBottom = 0xFF1A1A1E.toInt(), housingEdge = 0xFF050506.toInt(),
+        shadow = 0xFF000000.toInt(),
+        capTop = 0xFF3A3A40.toInt(), capBottom = 0xFF2A2A2F.toInt(), capSide = 0xFF141416.toInt(),
+        capEdge = 0xFF1C1C20.toInt(), capHi = 0xFF55555C.toInt(),
+        dishTop = 0xFF27272B.toInt(), dishBottom = 0xFF383840.toInt(),
+        text = 0xFFD9D4C6.toInt(), subText = 0xFF8E8A80.toInt(),
+        accentTop = 0xFFE24A42.toInt(), accentBottom = 0xFFC02A23.toInt(),
+        accentSide = 0xFF7E1713.toInt(), accentText = 0xFFFFFFFF.toInt(),
         lock = 0xFF4A2A28.toInt(),
-        housing = 0xFF1C1C20.toInt(), housingEdge = 0xFF050506.toInt(),
-        bar = 0xFF000000.toInt(), barRim = 0xFF45454C.toInt(),
-        coil = 0xFF9A9AA2.toInt(), coilDark = 0xFF3A3A40.toInt(),
+        slot = 0xFF000000.toInt(), slotRim = 0xFF45454C.toInt(),
+        coilBase = 0xFF0A0A0B.toInt(), coilRib = 0xFF8A8A92.toInt(), coilShine = 0xFFC8C8CF.toInt(),
     )
     private var pal = light
 
     private val d = resources.displayMetrics.density
     private fun dp(v: Float) = v * d
 
-    private val topInset = dp(58f)
-    private val pad = dp(6f)
+    private val topInset = dp(60f)
+    private val pad = dp(3f)
 
     private var rects = FloatArray(0)
     private var labels: Array<String> = emptyArray()
+    private var subs: Array<String> = emptyArray()
     private var kinds = IntArray(0)
     private var shiftState = 0
     private val pressed = HashMap<Int, Int>() // pointerId -> key index
@@ -78,12 +94,17 @@ class KeyboardView(
         strokeCap = Paint.Cap.ROUND
     }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
-    private val mono = Typeface.create("serif-monospace", Typeface.BOLD)
+    private val mono = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     private val box = RectF()
+    private val clip = Path()
+
+    // gradients are built once per key size, relative to the key centre
+    private class Shaders(val cap: LinearGradient, val dish: LinearGradient, val red: LinearGradient)
+    private val shaderCache = HashMap<Long, Shaders>()
 
     // --- carriage animation state ---
-    private var strike = 0f   // 0..1 progress of the dip
-    private var scroll = 0f   // coil scroll in px
+    private var strike = 0f
+    private var scroll = 0f
     private val strikeAnim = ValueAnimator.ofFloat(0f, 1f).apply {
         duration = 150
         addUpdateListener {
@@ -114,6 +135,7 @@ class KeyboardView(
         val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
             Configuration.UI_MODE_NIGHT_YES
         pal = if (night) darkPal else light
+        shaderCache.clear()
         invalidate()
     }
 
@@ -124,7 +146,7 @@ class KeyboardView(
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
-        setMeasuredDimension(w, dp(292f).toInt())
+        setMeasuredDimension(w, dp(296f).toInt())
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -141,7 +163,21 @@ class KeyboardView(
 
     private fun syncLabels() {
         labels = engine.labels()
+        subs = engine.subLabels()
         shiftState = engine.shiftState()
+    }
+
+    private fun shadersFor(kw: Float, kh: Float): Shaders {
+        val key = (kw.toInt().toLong() shl 20) or kh.toInt().toLong()
+        return shaderCache.getOrPut(key) {
+            val p = pal
+            val dish = dp(3.5f)
+            Shaders(
+                cap = LinearGradient(0f, -kh / 2, 0f, kh / 2, p.capTop, p.capBottom, Shader.TileMode.CLAMP),
+                dish = LinearGradient(0f, -kh / 2 + dish, 0f, kh / 2 - dish, p.dishTop, p.dishBottom, Shader.TileMode.CLAMP),
+                red = LinearGradient(0f, -kh / 2, 0f, kh / 2, p.accentTop, p.accentBottom, Shader.TileMode.CLAMP),
+            )
+        }
     }
 
     // ---------------------------------------------------------------- drawing
@@ -153,65 +189,106 @@ class KeyboardView(
 
         val n = kinds.size
         if (rects.size < n * 4 || labels.size < n) return
-        val g = dp(3.5f)
-        val sideH = dp(3.2f)
         val pressedSet = pressed.values.toSet()
-
         for (i in 0 until n) {
             val kind = kinds[i] and 0xFF
             if (kind == KeyKind.GAP) continue
-            val accent = kinds[i] and KeyKind.ACCENT_FLAG != 0
-            val x = rects[i * 4]
-            val y = rects[i * 4 + 1]
-            val w = rects[i * 4 + 2]
-            val h = rects[i * 4 + 3]
-            val down = i in pressedSet
-
-            val kh = min(w, h) - 2 * g
-            val kw = if (w > h * 1.15f) w - 2 * g else kh
-            val cx = x + w / 2f
-            val cy0 = y + h / 2f - sideH / 2f
-            val capDy = if (down) sideH * 0.75f else 0f
-            val r = kh / 2f
-
-            // side / base of the cap
-            fill.color = if (accent) p.accentSide else p.capSide
-            box.set(cx - kw / 2, cy0 - kh / 2 + sideH, cx + kw / 2, cy0 + kh / 2 + sideH)
-            c.drawRoundRect(box, r, r, fill)
-
-            // cap top
-            val locked = kind == KeyKind.SHIFT && shiftState == 2
-            fill.color = when {
-                accent -> p.accent
-                locked -> p.lock
-                else -> p.cap
-            }
-            box.set(cx - kw / 2, cy0 - kh / 2 + capDy, cx + kw / 2, cy0 + kh / 2 + capDy)
-            c.drawRoundRect(box, r, r, fill)
-
-            // dished ring
-            stroke.color = if (accent) p.accentSide else p.ring
-            stroke.strokeWidth = dp(1f)
-            val inset = dp(4f)
-            box.inset(inset, inset)
-            c.drawRoundRect(box, r - inset, r - inset, stroke)
-
-            // label
-            val textColor = when {
-                accent -> p.accentText
-                kind == KeyKind.SHIFT && shiftState == 1 -> p.accent
-                else -> p.text
-            }
-            val ty = cy0 + capDy
-            if (kind == KeyKind.SPACE) {
-                drawLabel(c, engine.layoutName(), cx, ty, kw * 0.6f, kh * 0.28f, p.text.withAlpha(0x99))
-            } else {
-                drawLabel(c, labels[i], cx, ty, kw * 0.78f, kh * 0.42f, textColor)
-            }
+            drawKey(c, p, i, kind, i in pressedSet)
         }
     }
 
-    private fun Int.withAlpha(a: Int) = (this and 0x00FFFFFF) or (a shl 24)
+    private fun drawKey(c: Canvas, p: Pal, i: Int, kind: Int, down: Boolean) {
+        val accent = kinds[i] and KeyKind.ACCENT_FLAG != 0
+        val x = rects[i * 4]
+        val y = rects[i * 4 + 1]
+        val w = rects[i * 4 + 2]
+        val h = rects[i * 4 + 3]
+
+        val g = dp(0.6f)
+        val sideH = dp(4.2f)
+        val kh = min(w, h) - 2 * g - sideH * 0.15f
+        val kw = if (w > h * 1.15f) w - 2 * g else kh
+        val cx = x + w / 2f
+        val cy = y + h / 2f - sideH / 2f
+        val capDy = if (down) sideH * 0.8f else 0f
+        val r = kh / 2f
+        val sh = shadersFor(kw, kh)
+
+        c.save()
+        c.translate(cx, cy)
+
+        // soft drop shadow: a few translucent layers growing outward
+        val sAlpha = if (down) 0x0C else 0x14
+        for (k in 3 downTo 1) {
+            fill.shader = null
+            fill.color = (p.shadow and 0x00FFFFFF) or (sAlpha shl 24)
+            val e = dp(1.3f) * k
+            box.set(-kw / 2 - e, -kh / 2 + sideH - e * 0.2f, kw / 2 + e, kh / 2 + sideH + e * 1.4f)
+            c.drawRoundRect(box, r + e, r + e, fill)
+        }
+
+        // side wall
+        fill.shader = null
+        fill.color = if (accent) p.accentSide else p.capSide
+        box.set(-kw / 2, -kh / 2 + sideH, kw / 2, kh / 2 + sideH)
+        c.drawRoundRect(box, r, r, fill)
+
+        // top face
+        val locked = kind == KeyKind.SHIFT && shiftState == 2
+        c.save()
+        c.translate(0f, capDy)
+        box.set(-kw / 2, -kh / 2, kw / 2, kh / 2)
+        if (locked) {
+            fill.shader = null
+            fill.color = p.lock
+        } else {
+            fill.shader = if (accent) sh.red else sh.cap
+        }
+        c.drawRoundRect(box, r, r, fill)
+        fill.shader = null
+
+        // outer edge + inner highlight
+        stroke.strokeWidth = dp(0.8f)
+        stroke.color = if (accent) p.accentSide else p.capEdge
+        c.drawRoundRect(box, r, r, stroke)
+        if (!accent) {
+            stroke.color = p.capHi
+            stroke.strokeWidth = dp(1f)
+            box.inset(dp(1f), dp(1f))
+            c.drawRoundRect(box, r - dp(1f), r - dp(1f), stroke)
+        }
+
+        // dished centre
+        val dish = dp(3.5f)
+        box.set(-kw / 2 + dish, -kh / 2 + dish, kw / 2 - dish, kh / 2 - dish)
+        if (!accent && !locked) {
+            fill.shader = sh.dish
+            c.drawRoundRect(box, r - dish, r - dish, fill)
+            fill.shader = null
+        }
+
+        // legends
+        val textColor = when {
+            accent -> p.accentText
+            kind == KeyKind.SHIFT && shiftState == 1 -> p.accentBottom
+            else -> p.text
+        }
+        when (kind) {
+            KeyKind.SPACE -> {}
+            else -> {
+                var t = labels[i]
+                if (kind == KeyKind.CHAR && t.length == 1 && t[0] in 'a'..'z') t = t.uppercase()
+                val big = if (kind == KeyKind.CHAR) kh * 0.40f else kh * 0.36f
+                drawLabel(c, t, 0f, 0f, kw * 0.7f, big, textColor)
+                val sub = subs.getOrElse(i) { "" }
+                if (sub.isNotEmpty()) {
+                    drawLabel(c, sub, kw * 0.24f, -kh * 0.26f, kw * 0.3f, kh * 0.2f, p.subText)
+                }
+            }
+        }
+        c.restore()
+        c.restore()
+    }
 
     private fun drawLabel(c: Canvas, text: String, cx: Float, cy: Float, maxW: Float, size: Float, color: Int) {
         if (text.isEmpty()) return
@@ -224,70 +301,63 @@ class KeyboardView(
         c.drawText(text, cx, cy - (fm.ascent + fm.descent) / 2f, textPaint)
     }
 
-    /** Raised housing + black slot + coil spring + two round knobs. */
+    /** White housing on top with a black slot and a ribbed coil that dips on key press. */
     private fun drawTop(c: Canvas, p: Pal) {
         val left = pad
         val right = width - pad
 
-        // static housing with a soft lower edge
+        // housing shadow + body
+        for (k in 3 downTo 1) {
+            fill.color = (p.shadow and 0x00FFFFFF) or (0x12 shl 24)
+            box.set(left - dp(1f) * k, dp(4f), right + dp(1f) * k, dp(54f) + dp(1.6f) * k)
+            c.drawRoundRect(box, dp(18f), dp(18f), fill)
+        }
         fill.color = p.housingEdge
-        box.set(left, dp(5f), right, dp(54f))
-        c.drawRoundRect(box, dp(16f), dp(16f), fill)
-        fill.color = p.housing
-        box.set(left, dp(3f), right, dp(51f))
-        c.drawRoundRect(box, dp(16f), dp(16f), fill)
+        box.set(left, dp(4f), right, dp(54f))
+        c.drawRoundRect(box, dp(18f), dp(18f), fill)
+        fill.shader = LinearGradient(0f, dp(2f), 0f, dp(52f), p.housingTop, p.housingBottom, Shader.TileMode.CLAMP)
+        box.set(left, dp(2f), right, dp(52f))
+        c.drawRoundRect(box, dp(18f), dp(18f), fill)
+        fill.shader = null
 
-        // everything below dips together
+        // slot + coil dip together
         val dy = sin(strike * PI.toFloat()) * dp(5.5f)
+        val slotW = (right - left) * 0.62f
+        val slotL = (width - slotW) / 2f
+        val slotR = slotL + slotW
+        val slotT = dp(14f) + dy
+        val slotB = dp(38f) + dy
 
-        val slotL = left + dp(26f)
-        val slotR = right - dp(26f)
-        val slotT = dp(15f) + dy
-        val slotB = dp(35f) + dy
-        val midY = (slotT + slotB) / 2f
-
-        // black slot
-        fill.color = p.bar
+        fill.color = p.slot
         box.set(slotL, slotT, slotR, slotB)
-        c.drawRoundRect(box, dp(10f), dp(10f), fill)
-        stroke.color = p.barRim
+        c.drawRoundRect(box, dp(12f), dp(12f), fill)
+        stroke.color = p.slotRim
         stroke.strokeWidth = dp(1f)
-        c.drawLine(slotL + dp(12f), slotT + dp(2.5f), slotR - dp(12f), slotT + dp(2.5f), stroke)
+        c.drawRoundRect(box, dp(12f), dp(12f), stroke)
 
-        // coil spring over part of the slot (like the photo), scrolls while typing
-        val slotW = slotR - slotL
-        val cx0 = slotL + slotW * 0.34f
-        val cx1 = slotL + slotW * 0.76f
-        val step = dp(4.5f)
+        // ribbed coil in the middle ~70% of the slot
+        val cl = slotL + slotW * 0.15f
+        val cr = slotR - slotW * 0.15f
+        clip.reset()
+        clip.addRoundRect(cl, slotT + dp(2f), cr, slotB - dp(2f), dp(6f), dp(6f), Path.Direction.CW)
         c.save()
-        c.clipRect(cx0, slotT - dp(1f), cx1, slotB + dp(1f))
-        var x = cx0 - (scroll % step) - step
-        while (x < cx1 + step) {
-            stroke.color = p.coilDark
-            stroke.strokeWidth = dp(2.2f)
-            c.drawLine(x, slotB - dp(1f), x + dp(3f), slotT + dp(1f), stroke)
-            stroke.color = p.coil
-            stroke.strokeWidth = dp(1.1f)
-            c.drawLine(x + dp(0.4f), slotB - dp(1f), x + dp(3.4f), slotT + dp(1f), stroke)
+        c.clipPath(clip)
+        fill.color = p.coilBase
+        c.drawRect(cl, slotT, cr, slotB, fill)
+        val step = dp(4.2f)
+        var x = cl - (scroll % step) - step
+        while (x < cr + step) {
+            fill.shader = LinearGradient(x, 0f, x + dp(2.6f), 0f, p.coilBase, p.coilRib, Shader.TileMode.CLAMP)
+            box.set(x, slotT, x + dp(2.6f), slotB)
+            c.drawRect(box, fill)
+            fill.shader = null
             x += step
         }
+        // glossy band along the top of the coil
+        fill.color = (p.coilShine and 0x00FFFFFF) or (0x40 shl 24)
+        box.set(cl, slotT + dp(2f), cr, slotT + dp(8f))
+        c.drawRect(box, fill)
         c.restore()
-
-        // black round knobs at both ends
-        drawKnob(c, p, left + dp(15f), midY, dp(11f))
-        drawKnob(c, p, right - dp(15f), midY, dp(8.5f))
-    }
-
-    private fun drawKnob(c: Canvas, p: Pal, cx: Float, cy: Float, r: Float) {
-        fill.color = p.bar
-        c.drawCircle(cx, cy, r, fill)
-        stroke.color = p.barRim
-        stroke.strokeWidth = dp(1f)
-        c.drawCircle(cx, cy, r, stroke)
-        stroke.strokeWidth = dp(1f)
-        c.drawCircle(cx, cy, r * 0.58f, stroke)
-        fill.color = p.barRim
-        c.drawCircle(cx - r * 0.25f, cy - r * 0.25f, r * 0.16f, fill)
     }
 
     // -------------------------------------------------------------- animation
@@ -299,13 +369,14 @@ class KeyboardView(
 
     private fun advanceCarriage() {
         returnAnim?.cancel()
-        scroll = min(scroll + dp(1.8f), dp(80f))
+        scroll += dp(1.4f)
     }
 
     private fun returnCarriage() {
         returnAnim?.cancel()
-        returnAnim = ValueAnimator.ofFloat(scroll, 0f).apply {
-            duration = 240
+        val from = scroll % dp(4.2f)
+        returnAnim = ValueAnimator.ofFloat(from, 0f).apply {
+            duration = 200
             interpolator = DecelerateInterpolator()
             addUpdateListener {
                 scroll = it.animatedValue as Float

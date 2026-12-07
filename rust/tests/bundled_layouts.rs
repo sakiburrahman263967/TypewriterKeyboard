@@ -17,7 +17,14 @@ fn bundled_layouts_parse_and_behave() {
     assert_eq!(load(&mut e, "02_bn_bijoy.json"), 1);
     e.resize(1080.0, 800.0, 150.0, 20.0);
 
-    // English: 5 rows, every non-gap key is reachable
+    // English: digits carry a small shifted symbol, letters don't
+    let subs = e.sub_labels();
+    assert!(subs.iter().any(|s| s == "!"));
+    let labels = e.labels();
+    let q_idx = labels.iter().position(|l| l == "q").unwrap();
+    assert_eq!(subs[q_idx], "");
+
+    // every non-gap key is reachable
     let labels = e.labels();
     assert!(labels.iter().any(|l| l == "q"));
     let q = labels.iter().position(|l| l == "q").unwrap() as i32;
