@@ -552,7 +552,11 @@ object AboutCreditsSection {
             rows.clear()
             var currentRow = Row()
 
-            val childWSpec = MeasureSpec.makeMeasureSpec(maxW, MeasureSpec.AT_MOST)
+            val childWSpec = if (maxW == Int.MAX_VALUE) {
+                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+            } else {
+                MeasureSpec.makeMeasureSpec(maxW, MeasureSpec.AT_MOST)
+            }
             val childHSpec = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
 
             for (i in 0 until childCount) {

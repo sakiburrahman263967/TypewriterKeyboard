@@ -17,7 +17,6 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
-import android.view.Window
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -37,7 +36,7 @@ import java.io.File
 class SettingsActivity : Activity() {
 
     private val prefs by lazy { getSharedPreferences("twkb", Context.MODE_PRIVATE) }
-    private lateinit var engine: KbEngine
+    private var engine: KbEngine? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var pal: NeumorphicTheme.Palette? = null
@@ -50,17 +49,21 @@ class SettingsActivity : Activity() {
     private var pendingSwitchPicker = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        requestWindowFeature(Window.FEATURE_NO_TITLE)
         super.onCreate(savedInstanceState)
 
-        engine = KbEngine()
-        prefs.getString("voice_settings", null)?.let {
-            if (it.isNotBlank()) engine.setVoiceSettingsJson(it)
+        var nativeError: String? = null
+        try {
+            val eng = KbEngine()
+            prefs.getString("voice_settings", null)?.let {
+                if (it.isNotBlank()) eng.setVoiceSettingsJson(it)
+            }
+            engine = eng
+        } catch (t: Throwable) {
+            nativeError = t.message ?: t.javaClass.simpleName
         }
 
         val palette = NeumorphicTheme.paletteFor(this)
         pal = palette
-        NeumorphicTheme.applySystemBars(this, palette)
 
         val d = resources.displayMetrics.density
         val pad = (14 * d).toInt()
@@ -100,6 +103,17 @@ class SettingsActivity : Activity() {
         }
         root.addView(heroCard)
 
+        if (nativeError != null) {
+            val errCard = NeumorphicTheme.raisedCard(this, palette)
+            errCard.addView(NeumorphicTheme.sectionHeader(this, palette, "Engine Notice"))
+            errCard.addView(TextView(this).apply {
+                text = "Native Rust engine could not load ($nativeError). Basic keyboard setup remains available."
+                textSize = 13f
+                setTextColor(palette.accent)
+            })
+            root.addView(errCard)
+        }
+
         // --- Section 1: Keyboard Setup ---
         val setupCard = NeumorphicTheme.raisedCard(this, palette)
         setupCard.addView(NeumorphicTheme.sectionHeader(this, palette, "Keyboard Setup"))
@@ -114,7 +128,11 @@ class SettingsActivity : Activity() {
 
         setupCard.addView(NeumorphicTheme.neuButton(this, palette, "1. Enable Vellum Keyboard", primaryAccent = true) {
             waitingForImeEnable = true
-            startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+            try {
+                startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+            } catch (_: Throwable) {
+                Toast.makeText(this, "Open Android Language & Input settings manually", Toast.LENGTH_SHORT).show()
+            }
         })
         setupCard.addView(NeumorphicTheme.neuButton(this, palette, "2. Switch Active Keyboard") {
             openKeyboardPicker()
@@ -154,11 +172,16 @@ class SettingsActivity : Activity() {
         root.addView(soundCard)
 
         // --- Section 3: Voice & Auto-Correct (Rust Engine) ---
-        val settingsObj = JSONObject(engine.getVoiceSettingsJson())
+        val settingsObj = try {
+            val raw = engine?.getVoiceSettingsJson() ?: prefs.getString("voice_settings", null) ?: "{}"
+            JSONObject(raw)
+        } catch (_: Throwable) {
+            JSONObject()
+        }
 
         fun saveSettings() {
             val json = settingsObj.toString()
-            engine.setVoiceSettingsJson(json)
+            engine?.setVoiceSettingsJson(json)
             prefs.edit().putString("voice_settings", json).apply()
         }
 
@@ -221,7 +244,9 @@ class SettingsActivity : Activity() {
 
         voiceCard.addView(NeumorphicTheme.fieldLabel(this, palette, "Custom Vocabulary (comma-separated)"))
         val vocabArr = settingsObj.optJSONArray("custom_vocabulary") ?: JSONArray()
-        val vocabJoined = (0 until vocabArr.length()).joinToString(", ") { vocabArr.getString(it) }
+        val vocabJoined = (0 until vocabArr.length()).joinToString(", ") { i ->
+            vocabArr.optString(i, "")
+        }.trim()
         val vocabInput = EditText(this).apply {
             setText(vocabJoined)
             hint = "Vellum, Webix Solution, Tanvir, Mirpur 12, Gulshan 2"
@@ -265,7 +290,12 @@ class SettingsActivity : Activity() {
                 testOutput.text = ""
                 return
             }
-            val json = engine.processVoiceLocal(input, "")
+            val eng = engine
+            if (eng == null) {
+                testOutput.text = "Native Rust engine unavailable"
+                return
+            }
+            val json = eng.processVoiceLocal(input, "")
             val res = JSONObject(json)
             val intent = res.optJSONObject("intent")
             val processed = res.optString("processed_text", "")
@@ -316,6 +346,9 @@ class SettingsActivity : Activity() {
         }
         setContentView(scroll)
 
+        // Apply system bar styling strictly AFTER setContentView so DecorView is initialized
+        NeumorphicTheme.applySystemBars(this, palette)
+
         refreshSetupStatus()
         runLaunchAutoOnboarding()
     }
@@ -338,7 +371,7 @@ class SettingsActivity : Activity() {
             if (pendingSwitchPicker) {
                 pendingSwitchPicker = false
                 mainHandler.postDelayed({
-                    if (!isFinishing && !isVellumSelected()) {
+                    if (!isFinishing && !isDestroyed && !isVellumSelected()) {
                         openKeyboardPicker()
                     }
                 }, 220L)
@@ -364,18 +397,25 @@ class SettingsActivity : Activity() {
         if (!micGranted && !autoMicPrompted) {
             autoMicPrompted = true
             mainHandler.postDelayed({
-                if (!isFinishing) {
-                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
+                if (!isFinishing && !isDestroyed) {
+                    try {
+                        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
+                    } catch (_: Throwable) {
+                    }
                 }
-            }, 250L)
+            }, 300L)
             return
         }
         suggestKeyboardSetupIfNeeded()
     }
 
     private fun isVellumEnabled(): Boolean {
-        val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
-        return imm.enabledInputMethodList.any { it.packageName == packageName }
+        return try {
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.enabledInputMethodList.any { it.packageName == packageName }
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun isVellumSelected(): Boolean {
@@ -388,41 +428,50 @@ class SettingsActivity : Activity() {
     }
 
     private fun openKeyboardPicker() {
-        val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
-        imm.showInputMethodPicker()
-        Toast.makeText(this, "Choose Vellum as your active keyboard", Toast.LENGTH_SHORT).show()
+        try {
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showInputMethodPicker()
+            Toast.makeText(this, "Choose Vellum as your active keyboard", Toast.LENGTH_SHORT).show()
+        } catch (_: Throwable) {
+        }
     }
 
     private fun suggestKeyboardSetupIfNeeded() {
-        if (autoKeyboardSuggested || isFinishing) return
+        if (autoKeyboardSuggested || isFinishing || isDestroyed) return
         val enabled = isVellumEnabled()
         val selected = isVellumSelected()
         if (enabled && selected) return
 
         autoKeyboardSuggested = true
         mainHandler.postDelayed({
-            if (isFinishing) return@postDelayed
-            if (!isVellumEnabled()) {
-                AlertDialog.Builder(this)
-                    .setTitle("Enable Vellum Keyboard")
-                    .setMessage("Turn on Vellum in System Keyboard Settings to start typing and using instant voice input.")
-                    .setPositiveButton("Enable Now") { _, _ ->
-                        waitingForImeEnable = true
-                        startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
-                    }
-                    .setNegativeButton("Later", null)
-                    .show()
-            } else if (!isVellumSelected()) {
-                AlertDialog.Builder(this)
-                    .setTitle("Switch to Vellum Keyboard")
-                    .setMessage("Vellum is enabled! Switch your active keyboard to Vellum now.")
-                    .setPositiveButton("Switch Now") { _, _ ->
-                        openKeyboardPicker()
-                    }
-                    .setNegativeButton("Later", null)
-                    .show()
+            if (isFinishing || isDestroyed) return@postDelayed
+            try {
+                if (!isVellumEnabled()) {
+                    AlertDialog.Builder(this)
+                        .setTitle("Enable Vellum Keyboard")
+                        .setMessage("Turn on Vellum in System Keyboard Settings to start typing and using instant voice input.")
+                        .setPositiveButton("Enable Now") { _, _ ->
+                            waitingForImeEnable = true
+                            try {
+                                startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+                            } catch (_: Throwable) {
+                            }
+                        }
+                        .setNegativeButton("Later", null)
+                        .show()
+                } else if (!isVellumSelected()) {
+                    AlertDialog.Builder(this)
+                        .setTitle("Switch to Vellum Keyboard")
+                        .setMessage("Vellum is enabled! Switch your active keyboard to Vellum now.")
+                        .setPositiveButton("Switch Now") { _, _ ->
+                            openKeyboardPicker()
+                        }
+                        .setNegativeButton("Later", null)
+                        .show()
+                }
+            } catch (_: Throwable) {
             }
-        }, 320L)
+        }, 380L)
     }
 
     private fun refreshSetupStatus() {
@@ -452,7 +501,9 @@ class SettingsActivity : Activity() {
     }
 
     override fun onDestroy() {
-        engine.destroy()
+        mainHandler.removeCallbacksAndMessages(null)
+        engine?.destroy()
+        engine = null
         super.onDestroy()
     }
 
@@ -461,7 +512,11 @@ class SettingsActivity : Activity() {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
         }
-        startActivityForResult(i, REQ_IMPORT)
+        try {
+            startActivityForResult(i, REQ_IMPORT)
+        } catch (_: Throwable) {
+            Toast.makeText(this, "No file picker available", Toast.LENGTH_SHORT).show()
+        }
     }
 
     @Deprecated("Fine for a compact settings screen")
@@ -478,9 +533,14 @@ class SettingsActivity : Activity() {
             Toast.makeText(this, "Could not read file", Toast.LENGTH_SHORT).show()
             return
         }
-        val probe = KbEngine()
-        val ok = probe.addLayout(text) >= 0
-        probe.destroy()
+        val ok = try {
+            val probe = KbEngine()
+            val added = probe.addLayout(text) >= 0
+            probe.destroy()
+            added
+        } catch (_: Throwable) {
+            false
+        }
         if (!ok) {
             Toast.makeText(this, "Invalid layout file (missing base layer)", Toast.LENGTH_LONG).show()
             return
