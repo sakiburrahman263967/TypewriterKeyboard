@@ -3,7 +3,7 @@
 
 use crate::engine::Engine;
 use jni::objects::{JObject, JString};
-use jni::sys::{jfloatArray, jint, jintArray, jlong, jobjectArray, jstring};
+use jni::sys::{jboolean, jfloatArray, jint, jintArray, jlong, jobjectArray, jstring};
 use jni::JNIEnv;
 use std::ptr::null_mut;
 
@@ -23,6 +23,10 @@ fn float_array(env: &mut JNIEnv, v: &[f32]) -> jfloatArray {
         }
         Err(_) => null_mut(),
     }
+}
+
+fn to_jstring(env: JNIEnv, s: String) -> jstring {
+    env.new_string(s).map(|js| js.into_raw()).unwrap_or(null_mut())
 }
 
 #[no_mangle]
@@ -85,9 +89,7 @@ pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeLayoutName(
     _this: JObject,
     h: jlong,
 ) -> jstring {
-    env.new_string(eng(h).layout_name())
-        .map(|s| s.into_raw())
-        .unwrap_or(null_mut())
+    to_jstring(env, eng(h).layout_name())
 }
 
 #[no_mangle]
@@ -183,9 +185,7 @@ pub extern "system" fn Java_com_example_twkb_NativeBridge_nativePress(
     now_ms: jlong,
 ) -> jstring {
     let action = eng(h).press(idx, now_ms);
-    env.new_string(action)
-        .map(|s| s.into_raw())
-        .unwrap_or(null_mut())
+    to_jstring(env, action)
 }
 
 #[no_mangle]
@@ -214,4 +214,165 @@ pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeShiftState(
     h: jlong,
 ) -> jint {
     eng(h).shift_code()
+}
+
+// --- Vellum Voice Writer JNI Surface ---
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeGetVoiceSettings(
+    env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+) -> jstring {
+    to_jstring(env, eng(h).voice.settings_json())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeSetVoiceSettings(
+    mut env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+    json: JString,
+) -> jboolean {
+    let s: String = match env.get_string(&json) {
+        Ok(s) => s.into(),
+        Err(_) => return 0,
+    };
+    if eng(h).voice.update_settings_json(&s).is_ok() {
+        1
+    } else {
+        0
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeVoiceModeLabel(
+    env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+) -> jstring {
+    to_jstring(env, eng(h).voice_mode_label())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeCycleOutputMode(
+    env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+) -> jstring {
+    eng(h).voice.cycle_output_mode();
+    to_jstring(env, eng(h).voice_mode_label())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeToggleAutoCorrect(
+    _env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+) -> jboolean {
+    if eng(h).voice.toggle_auto_correct() {
+        1
+    } else {
+        0
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeProcessVoiceLocal(
+    mut env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+    transcript: JString,
+    existingDraft: JString,
+) -> jstring {
+    let t: String = env.get_string(&transcript).map(Into::into).unwrap_or_default();
+    let d: String = env.get_string(&existingDraft).map(Into::into).unwrap_or_default();
+    let json = eng(h).process_voice_local_json(&t, &d);
+    to_jstring(env, json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeBuildGeminiPipelineTask(
+    mut env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+    transcript: JString,
+) -> jstring {
+    let t: String = env.get_string(&transcript).map(Into::into).unwrap_or_default();
+    let json = eng(h).build_gemini_pipeline_task_json(&t);
+    to_jstring(env, json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeApplyGeminiPipelineResponse(
+    mut env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+    transcript: JString,
+    rawResponse: JString,
+    existingDraft: JString,
+) -> jstring {
+    let t: String = env.get_string(&transcript).map(Into::into).unwrap_or_default();
+    let r: String = env.get_string(&rawResponse).map(Into::into).unwrap_or_default();
+    let d: String = env.get_string(&existingDraft).map(Into::into).unwrap_or_default();
+    let json = eng(h).apply_gemini_pipeline_response_json(&t, &r, &d);
+    to_jstring(env, json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeBuildGeminiTranscribeTask(
+    mut env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+    audioBase64: JString,
+    mimeType: JString,
+) -> jstring {
+    let a: String = env.get_string(&audioBase64).map(Into::into).unwrap_or_default();
+    let m: String = env.get_string(&mimeType).map(Into::into).unwrap_or_default();
+    let json = eng(h).build_gemini_transcribe_task_json(&a, &m);
+    to_jstring(env, json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeExtractGeminiText(
+    mut env: JNIEnv,
+    _this: JObject,
+    rawResponse: JString,
+) -> jstring {
+    let r: String = env.get_string(&rawResponse).map(Into::into).unwrap_or_default();
+    let out = crate::gemini::extract_gemini_text(&r).unwrap_or_default();
+    to_jstring(env, out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeConvertBanglish(
+    mut env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+    text: JString,
+) -> jstring {
+    let t: String = env.get_string(&text).map(Into::into).unwrap_or_default();
+    let out = eng(h).convert_banglish_to_bn(&t);
+    to_jstring(env, out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativePushContextMessage(
+    mut env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+    msg: JString,
+) {
+    let m: String = env.get_string(&msg).map(Into::into).unwrap_or_default();
+    eng(h).voice.push_context_message(&m);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeVoiceHistoryJson(
+    env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+) -> jstring {
+    let json = serde_json::to_string(&eng(h).voice.history).unwrap_or_else(|_| "[]".into());
+    to_jstring(env, json)
 }

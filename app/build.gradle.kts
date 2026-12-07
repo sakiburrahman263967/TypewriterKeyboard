@@ -17,8 +17,18 @@ android {
         versionName = "0.1"
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     buildTypes {
-        release { isMinifyEnabled = false }
+        release {
+            isMinifyEnabled = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -27,10 +37,10 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 
-// Builds ../rust with cargo-ndk style toolchains and drops libtwkb_core.so into jniLibs.
+// Builds ../rust with cargo-ndk style toolchains and drops libvellum_core.so into jniLibs.
 cargo {
     module = "../rust"
-    libname = "twkb_core"
+    libname = "vellum_core"
     targets = listOf("arm64", "arm", "x86_64")
     profile = "release"
     pythonCommand = "python3"

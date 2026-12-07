@@ -1,3 +1,8 @@
+use crate::banglish::convert_banglish_to_bengali;
+use crate::gemini::{
+    build_pipeline_task, build_transcribe_task, parse_gemini_pipeline_response,
+};
+use crate::voice_writer::{OutputMode, VoiceWriter};
 use serde::Deserialize;
 use std::collections::HashMap;
 
@@ -99,6 +104,7 @@ pub struct Engine {
     height: f32,
     top: f32,
     pad: f32,
+    pub voice: VoiceWriter,
 }
 
 impl Default for Engine {
@@ -123,6 +129,7 @@ impl Engine {
             height: 0.0,
             top: 0.0,
             pad: 0.0,
+            voice: VoiceWriter::new(),
         }
     }
 
@@ -375,6 +382,7 @@ impl Engine {
                 if self.shift == Shift::Once {
                     self.shift = Shift::Off;
                 }
+                self.voice.record_typed_char(&text);
                 format!("T:{}", text)
             }
             Kind::Shift => {
@@ -386,9 +394,18 @@ impl Engine {
                 self.last_shift_ms = now_ms;
                 "SHIFT".into()
             }
-            Kind::Del => "DEL".into(),
-            Kind::Enter => "ENTER".into(),
-            Kind::Space => "SPACE".into(),
+            Kind::Del => {
+                self.voice.record_backspace();
+                "DEL".into()
+            }
+            Kind::Enter => {
+                self.voice.clear_buffer();
+                "ENTER".into()
+            }
+            Kind::Space => {
+                self.voice.record_typed_char(" ");
+                "SPACE".into()
+            }
             Kind::Layer => {
                 let t = k.target.clone().unwrap_or_else(|| "symbols".to_string());
                 self.layer = if self.layer == t { "base".to_string() } else { t };
@@ -402,6 +419,95 @@ impl Engine {
             }
             Kind::Gap => "NONE".into(),
         }
+    }
+
+    pub fn voice_mode_label(&self) -> String {
+        let mode = match self.voice.settings.output_mode {
+            OutputMode::Auto => "AUTO",
+            OutputMode::Clean => "CLEAN",
+            OutputMode::Refine => "REFINE",
+            OutputMode::Translate => {
+                if self.voice.settings.target_language.as_str() == "bn" {
+                    "TR:BN"
+                } else {
+                    "TR:EN"
+                }
+            }
+        };
+        if self.voice.settings.auto_correct_before_send {
+            mode.to_string()
+        } else {
+            format!("{}·OFF", mode)
+        }
+    }
+
+    pub fn process_voice_local_json(&mut self, transcript: &str, existing_draft: &str) -> String {
+        let res = self.voice.process_local(transcript, existing_draft);
+        serde_json::to_string(&res).unwrap_or_else(|_| "{}".into())
+    }
+
+    pub fn build_gemini_pipeline_task_json(&self, transcript: &str) -> String {
+        let key = self.voice.settings.gemini_api_key.trim();
+        if key.is_empty() {
+            return String::new();
+        }
+        let task = build_pipeline_task(
+            key,
+            transcript,
+            self.voice.settings.language_mode.as_str(),
+            self.voice.settings.output_mode.as_str(),
+            self.voice.settings.target_language.as_str(),
+            match self.voice.settings.tone {
+                crate::refiner::TonePreset::Polite => "polite",
+                crate::refiner::TonePreset::Formal => "formal",
+                crate::refiner::TonePreset::Friendly => "friendly",
+                crate::refiner::TonePreset::Respectful => "respectful",
+            },
+            match self.voice.settings.relationship {
+                crate::refiner::RelationshipType::Unknown => "unknown",
+                crate::refiner::RelationshipType::Friend => "friend",
+                crate::refiner::RelationshipType::Family => "family",
+                crate::refiner::RelationshipType::Boss => "boss",
+                crate::refiner::RelationshipType::Customer => "customer",
+                crate::refiner::RelationshipType::Colleague => "colleague",
+            },
+            self.voice.settings.enable_context_fix,
+            &self.voice.recent_context,
+            &self.voice.settings.custom_vocabulary,
+        );
+        serde_json::to_string(&task).unwrap_or_default()
+    }
+
+    pub fn apply_gemini_pipeline_response_json(
+        &mut self,
+        transcript: &str,
+        raw_response: &str,
+        existing_draft: &str,
+    ) -> String {
+        let res = match parse_gemini_pipeline_response(raw_response) {
+            Ok(parsed) => self.voice.apply_gemini_result(transcript, parsed),
+            Err(_) => self.voice.process_local(transcript, existing_draft),
+        };
+        serde_json::to_string(&res).unwrap_or_else(|_| "{}".into())
+    }
+
+    pub fn build_gemini_transcribe_task_json(&self, audio_base64: &str, mime_type: &str) -> String {
+        let key = self.voice.settings.gemini_api_key.trim();
+        if key.is_empty() {
+            return String::new();
+        }
+        let task = build_transcribe_task(
+            key,
+            audio_base64,
+            mime_type,
+            self.voice.settings.language_mode.as_str(),
+            &self.voice.settings.custom_vocabulary,
+        );
+        serde_json::to_string(&task).unwrap_or_default()
+    }
+
+    pub fn convert_banglish_to_bn(&self, text: &str) -> String {
+        convert_banglish_to_bengali(text, &self.voice.settings.custom_vocabulary)
     }
 }
 

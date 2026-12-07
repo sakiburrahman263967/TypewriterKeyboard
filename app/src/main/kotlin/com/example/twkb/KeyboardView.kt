@@ -24,14 +24,18 @@ import kotlin.math.sin
 /**
  * Retro typewriter keyboard look: raised white disc keys (side wall, soft shadow,
  * dished top, light grey capital legends with a tiny shifted symbol), a red key at
- * the start of the top row, and a black ribbed coil in a slot on top that dips
- * with every key press, scrolls while typing and snaps back on Enter.
+ * the start of the top row, a black ribbed coil in a slot on top that dips
+ * with every key press, plus integrated Voice Mic & Auto-Correct Mode buttons
+ * on the left and right flanks of the carriage housing.
  */
 class KeyboardView(
     context: Context,
     private val engine: KbEngine,
     private val sounds: SoundEngine,
     private val onAction: (String) -> Unit,
+    private val onVoiceMicClick: () -> Unit = {},
+    private val onVoiceModeClick: () -> Unit = {},
+    private val onVoiceModeLongClick: () -> Unit = {},
 ) : View(context) {
 
     private class Pal(
@@ -88,6 +92,26 @@ class KeyboardView(
     private var shiftState = 0
     private val pressed = HashMap<Int, Int>() // pointerId -> key index
 
+    // --- Voice & Auto-Correct Carriage Controls ---
+    private val micRect = RectF()
+    private val modeRect = RectF()
+    private var micDown = false
+    private var modeDown = false
+    private var voiceRecording = false
+    private var voiceLevel = 0f
+    private var voiceStatusText = ""
+    private var voiceModeText = "AUTO"
+    private var modePointer = -1
+    private val modeLongPressRunnable = Runnable {
+        if (modeDown) {
+            modeDown = false
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            onVoiceModeLongClick()
+            syncVoiceMeta()
+            invalidate()
+        }
+    }
+
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -129,6 +153,28 @@ class KeyboardView(
 
     init {
         refreshTheme()
+        syncVoiceMeta()
+    }
+
+    fun setVoiceRecording(active: Boolean) {
+        voiceRecording = active
+        if (!active) voiceLevel = 0f
+        invalidate()
+    }
+
+    fun setVoiceLevel(level: Float) {
+        voiceLevel = level.coerceIn(0f, 1f)
+        invalidate()
+    }
+
+    fun setVoiceStatus(status: String) {
+        voiceStatusText = status
+        invalidate()
+    }
+
+    fun syncVoiceMeta() {
+        voiceModeText = engine.voiceModeLabel()
+        invalidate()
     }
 
     fun refreshTheme() {
@@ -136,6 +182,7 @@ class KeyboardView(
             Configuration.UI_MODE_NIGHT_YES
         pal = if (night) darkPal else light
         shaderCache.clear()
+        syncVoiceMeta()
         invalidate()
     }
 
@@ -301,7 +348,7 @@ class KeyboardView(
         c.drawText(text, cx, cy - (fm.ascent + fm.descent) / 2f, textPaint)
     }
 
-    /** White housing on top with a black slot and a ribbed coil that dips on key press. */
+    /** White housing on top with a black slot, ribbed coil, left Voice Mic key, and right Mode key. */
     private fun drawTop(c: Canvas, p: Pal) {
         val left = pad
         val right = width - pad
@@ -322,7 +369,7 @@ class KeyboardView(
 
         // slot + coil dip together
         val dy = sin(strike * PI.toFloat()) * dp(5.5f)
-        val slotW = (right - left) * 0.62f
+        val slotW = (right - left) * 0.56f
         val slotL = (width - slotW) / 2f
         val slotR = slotL + slotW
         val slotT = dp(14f) + dy
@@ -335,29 +382,118 @@ class KeyboardView(
         stroke.strokeWidth = dp(1f)
         c.drawRoundRect(box, dp(12f), dp(12f), stroke)
 
-        // ribbed coil in the middle ~70% of the slot
-        val cl = slotL + slotW * 0.15f
-        val cr = slotR - slotW * 0.15f
-        clip.reset()
-        clip.addRoundRect(cl, slotT + dp(2f), cr, slotB - dp(2f), dp(6f), dp(6f), Path.Direction.CW)
-        c.save()
-        c.clipPath(clip)
-        fill.color = p.coilBase
-        c.drawRect(cl, slotT, cr, slotB, fill)
-        val step = dp(4.2f)
-        var x = cl - (scroll % step) - step
-        while (x < cr + step) {
-            fill.shader = LinearGradient(x, 0f, x + dp(2.6f), 0f, p.coilBase, p.coilRib, Shader.TileMode.CLAMP)
-            box.set(x, slotT, x + dp(2.6f), slotB)
+        if (voiceRecording || voiceStatusText.isNotEmpty()) {
+            // Show live level bar or auto-correction status cleanly inside the dark carriage slot
+            if (voiceRecording && voiceLevel > 0.02f) {
+                val barW = (slotW - dp(16f)) * voiceLevel
+                fill.color = (p.accentTop and 0x00FFFFFF) or (0x55 shl 24)
+                box.set(slotL + dp(8f), slotT + dp(3f), slotL + dp(8f) + barW, slotB - dp(3f))
+                c.drawRoundRect(box, dp(8f), dp(8f), fill)
+            }
+            val label = if (voiceStatusText.isNotEmpty()) voiceStatusText else "Listening..."
+            drawLabel(c, label, width / 2f, (slotT + slotB) / 2f, slotW - dp(16f), dp(11f), 0xFFF8FAFC.toInt())
+        } else {
+            // ribbed coil in the middle ~70% of the slot
+            val cl = slotL + slotW * 0.15f
+            val cr = slotR - slotW * 0.15f
+            clip.reset()
+            clip.addRoundRect(cl, slotT + dp(2f), cr, slotB - dp(2f), dp(6f), dp(6f), Path.Direction.CW)
+            c.save()
+            c.clipPath(clip)
+            fill.color = p.coilBase
+            c.drawRect(cl, slotT, cr, slotB, fill)
+            val step = dp(4.2f)
+            var x = cl - (scroll % step) - step
+            while (x < cr + step) {
+                fill.shader = LinearGradient(x, 0f, x + dp(2.6f), 0f, p.coilBase, p.coilRib, Shader.TileMode.CLAMP)
+                box.set(x, slotT, x + dp(2.6f), slotB)
+                c.drawRect(box, fill)
+                fill.shader = null
+                x += step
+            }
+            // glossy band along the top of the coil
+            fill.color = (p.coilShine and 0x00FFFFFF) or (0x40 shl 24)
+            box.set(cl, slotT + dp(2f), cr, slotT + dp(8f))
             c.drawRect(box, fill)
-            fill.shader = null
-            x += step
+            c.restore()
         }
-        // glossy band along the top of the coil
-        fill.color = (p.coilShine and 0x00FFFFFF) or (0x40 shl 24)
-        box.set(cl, slotT + dp(2f), cr, slotT + dp(8f))
-        c.drawRect(box, fill)
-        c.restore()
+
+        // Left flank: Voice Mic button
+        val btnTop = dp(10f)
+        val btnBot = dp(44f)
+        val leftGap = slotL - left - dp(10f)
+        val micW = leftGap.coerceIn(dp(36f), dp(54f))
+        val micX = left + dp(8f)
+        micRect.set(micX, btnTop, micX + micW, btnBot)
+        drawCarriageButton(c, p, micRect, voiceRecording, micDown)
+        drawMicGlyph(
+            c,
+            micRect.centerX(),
+            micRect.centerY() + (if (micDown) dp(1.5f) else 0f),
+            if (voiceRecording) p.accentText else p.text
+        )
+
+        // Right flank: Mode / Auto-Correct button
+        val rightGap = right - slotR - dp(10f)
+        val modeW = rightGap.coerceIn(dp(44f), dp(64f))
+        val modeX = right - dp(8f) - modeW
+        modeRect.set(modeX, btnTop, modeX + modeW, btnBot)
+        drawCarriageButton(c, p, modeRect, false, modeDown)
+        drawLabel(
+            c,
+            voiceModeText,
+            modeRect.centerX(),
+            modeRect.centerY() + (if (modeDown) dp(1.5f) else 0f),
+            modeW - dp(8f),
+            dp(10f),
+            p.text
+        )
+    }
+
+    private fun drawCarriageButton(c: Canvas, p: Pal, r: RectF, accent: Boolean, down: Boolean) {
+        val rad = r.height() / 2f
+        val dy = if (down) dp(1.5f) else 0f
+
+        fill.shader = null
+        fill.color = if (accent) p.accentSide else p.capSide
+        box.set(r.left, r.top + dp(2.2f), r.right, r.bottom + dp(2.2f))
+        c.drawRoundRect(box, rad, rad, fill)
+
+        box.set(r.left, r.top + dy, r.right, r.bottom + dy)
+        fill.shader = LinearGradient(
+            0f,
+            box.top,
+            0f,
+            box.bottom,
+            if (accent) p.accentTop else p.capTop,
+            if (accent) p.accentBottom else p.capBottom,
+            Shader.TileMode.CLAMP
+        )
+        c.drawRoundRect(box, rad, rad, fill)
+        fill.shader = null
+
+        stroke.strokeWidth = dp(0.8f)
+        stroke.color = if (accent) p.accentSide else p.capEdge
+        c.drawRoundRect(box, rad, rad, stroke)
+    }
+
+    private fun drawMicGlyph(c: Canvas, cx: Float, cy: Float, color: Int) {
+        // Capsule
+        fill.shader = null
+        fill.color = color
+        val cw = dp(5.5f)
+        val ch = dp(9.5f)
+        box.set(cx - cw / 2f, cy - ch / 2f - dp(1.5f), cx + cw / 2f, cy + ch / 2f - dp(1.5f))
+        c.drawRoundRect(box, cw / 2f, cw / 2f, fill)
+
+        // Cradle arc + stem
+        stroke.color = color
+        stroke.strokeWidth = dp(1.4f)
+        val aw = dp(9.5f)
+        box.set(cx - aw / 2f, cy - dp(4f), cx + aw / 2f, cy + dp(4.5f))
+        c.drawArc(box, 0f, 180f, false, stroke)
+        c.drawLine(cx, cy + dp(4.5f), cx, cy + dp(7.5f), stroke)
+        c.drawLine(cx - dp(3f), cy + dp(7.5f), cx + dp(3f), cy + dp(7.5f), stroke)
     }
 
     // -------------------------------------------------------------- animation
@@ -397,6 +533,9 @@ class KeyboardView(
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> up(e.getPointerId(e.actionIndex))
             MotionEvent.ACTION_CANCEL -> {
                 pressed.clear()
+                micDown = false
+                modeDown = false
+                handler.removeCallbacks(modeLongPressRunnable)
                 stopRepeat()
                 invalidate()
             }
@@ -405,6 +544,26 @@ class KeyboardView(
     }
 
     private fun down(pointerId: Int, x: Float, y: Float) {
+        if (micRect.contains(x, y)) {
+            micDown = true
+            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            sounds.play(KeyKind.LANG)
+            kick()
+            onVoiceMicClick()
+            invalidate()
+            return
+        }
+        if (modeRect.contains(x, y)) {
+            modeDown = true
+            modePointer = pointerId
+            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            sounds.play(KeyKind.LAYER)
+            kick()
+            handler.postDelayed(modeLongPressRunnable, 450)
+            invalidate()
+            return
+        }
+
         val idx = engine.hitTest(x, y)
         if (idx < 0 || idx >= kinds.size) return
         val kind = kinds[idx] and 0xFF
@@ -431,6 +590,20 @@ class KeyboardView(
     }
 
     private fun up(pointerId: Int) {
+        if (micDown) {
+            micDown = false
+            invalidate()
+        }
+        if (pointerId == modePointer) {
+            handler.removeCallbacks(modeLongPressRunnable)
+            if (modeDown) {
+                modeDown = false
+                onVoiceModeClick()
+                syncVoiceMeta()
+            }
+            modePointer = -1
+            invalidate()
+        }
         pressed.remove(pointerId)
         if (pointerId == repeatPointer) stopRepeat()
         invalidate()
@@ -443,6 +616,7 @@ class KeyboardView(
 
     override fun onDetachedFromWindow() {
         stopRepeat()
+        handler.removeCallbacks(modeLongPressRunnable)
         strikeAnim.cancel()
         returnAnim?.cancel()
         super.onDetachedFromWindow()

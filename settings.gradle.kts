@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "TypewriterKeyboard"
+rootProject.name = "Vellum"
 include(":app")
