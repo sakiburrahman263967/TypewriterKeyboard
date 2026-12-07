@@ -95,23 +95,12 @@ Synthesized with `tools/gen_sounds.py`. To use real typewriter recordings, drop 
 
 <div align="center">
 <img src="docs/name.svg" alt="Sakibur Rahman" width="520">
-</div>
-
-Hi, I'm **Sakibur Rahman** from Dhaka, Bangladesh 👋
-
-- 💻 **Computer Trainer** at Alamin Computer Training Center — teaching computer literacy, MS Office, typing and practical document work
-- 🌐 **Frontend Developer** — HTML, CSS, JavaScript, React, Tailwind CSS
-- 📱 **Android Developer** — Kotlin, Jetpack Compose, Rust (JNI), building apps I actually use
-- 🤖 **AI-powered creator** — prompt engineering, AI tools, automation
-- 🎓 Dakhil 2023 (GPA 4.19) · Alim 2025 (GPA 4.36)
-- 🛠️ Also into Photoshop, Canva, Illustrator and graphic design
-
-## 🌐 Connect with me
-
-[![Facebook](https://img.shields.io/badge/Facebook-1877F2?style=for-the-badge&logo=facebook&logoColor=white)](https://www.facebook.com/profile.php?id=61575507776452)
-[![Instagram](https://img.shields.io/badge/Instagram-E4405F?style=for-the-badge&logo=instagram&logoColor=white)](https://www.instagram.com/sakibur.rahman.0007/)
 [![Portfolio](https://img.shields.io/badge/Portfolio-0A3556?style=for-the-badge&logo=googlechrome&logoColor=white)](https://sakibur-rahman.base44.app/)
 [![GitHub](https://img.shields.io/badge/GitHub-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/sakiburrahman263967)
+[![Facebook](https://img.shields.io/badge/Facebook-1877F2?style=for-the-badge&logo=facebook&logoColor=white)](https://www.facebook.com/profile.php?id=61575507776452)
+[![Instagram](https://img.shields.io/badge/Instagram-E4405F?style=for-the-badge&logo=instagram&logoColor=white)](https://www.instagram.com/sakibur.rahman.0007/)
+
+</div>
 
 ---
 
