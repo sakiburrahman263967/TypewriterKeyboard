@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="320" viewBox="0 0 800 320">
+  <style>
+    @keyframes letterIn { 0% { opacity: 0; transform: translateY(20px); } 100% { opacity: 1; transform: translateY(0); } }
+    @keyframes blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
+    @keyframes press { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(8px); } }
+    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes slideBar { 0% { width: 0; } 100% { width: 420px; } }
+    .letter { font-family: 'Courier New', Courier, monospace; font-size: 92px; font-weight: bold; fill: #f5ead6; opacity: 0; animation: letterIn 0.45s ease forwards; }
+    .letter-red { fill: #e23b2e; }
+    .cursor { animation: blink 1s step-end infinite; }
+    .key { animation: press 1.8s ease-in-out infinite; }
+    .sub { opacity: 0; animation: fadeIn 1s ease 2.4s forwards; }
+    .bar { animation: slideBar 1.2s ease 1.6s forwards; }
+  </style>
+
+  <rect width="800" height="320" rx="20" fill="#171310"/>
+  <rect x="0" y="0" width="800" height="10" rx="5" fill="#e23b2e"/>
+
+  <!-- Typing title -->
+  <text x="170" y="140" class="letter" style="animation-delay:0.2s">V</text>
+  <text x="252" y="140" class="letter" style="animation-delay:0.45s">E</text>
+  <text x="334" y="140" class="letter" style="animation-delay:0.7s">L</text>
+  <text x="416" y="140" class="letter" style="animation-delay:0.95s">L</text>
+  <text x="498" y="140" class="letter" style="animation-delay:1.2s">U</text>
+  <text x="580" y="140" class="letter letter-red" style="animation-delay:1.45s">M</text>
+  <rect x="648" y="72" width="14" height="76" fill="#e23b2e" class="cursor"/>
+
+  <!-- Red underline bar -->
+  <rect x="190" y="160" width="0" height="5" rx="2" fill="#e23b2e" class="bar"/>
+
+  <!-- Subtitle -->
+  <text x="400" y="205" text-anchor="middle" font-family="'Courier New', Courier, monospace" font-size="22" letter-spacing="6" fill="#c9b896" class="sub">VOICE &amp; TYPEWRITER KEYBOARD</text>
+
+  <!-- Pressing keys row -->
+  <g font-family="'Courier New', Courier, monospace" font-size="26" font-weight="bold" text-anchor="middle">
+    <g class="key" style="animation-delay:0s">
+      <circle cx="230" cy="262" r="26" fill="#f5ead6"/><text x="230" y="271" fill="#171310">V</text>
+    </g>
+    <g class="key" style="animation-delay:0.15s">
+      <circle cx="298" cy="262" r="26" fill="#f5ead6"/><text x="298" y="271" fill="#171310">E</text>
+    </g>
+    <g class="key" style="animation-delay:0.3s">
+      <circle cx="366" cy="262" r="26" fill="#f5ead6"/><text x="366" y="271" fill="#171310">L</text>
+    </g>
+    <g class="key" style="animation-delay:0.45s">
+      <circle cx="434" cy="262" r="26" fill="#f5ead6"/><text x="434" y="271" fill="#171310">L</text>
+    </g>
+    <g class="key" style="animation-delay:0.6s">
+      <circle cx="502" cy="262" r="26" fill="#f5ead6"/><text x="502" y="271" fill="#171310">U</text>
+    </g>
+    <g class="key" style="animation-delay:0.75s">
+      <circle cx="570" cy="262" r="26" fill="#e23b2e"/><text x="570" y="271" fill="#ffffff">M</text>
+    </g>
+  </g>
+</svg>
