@@ -202,6 +202,11 @@ class KeyboardView(
         syncAll()
     }
 
+    fun reloadKeys() {
+        syncAll()
+        invalidate()
+    }
+
     private fun syncAll() {
         rects = engine.rects()
         kinds = engine.kinds()

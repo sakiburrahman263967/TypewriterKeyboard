@@ -23,18 +23,20 @@ import java.util.concurrent.Executors
 import kotlin.math.sqrt
 
 /**
- * Thin Android audio capture + TLS HTTP helper for the Rust VoiceWriter core.
- * Supports:
- * 1) Direct PCM AudioRecord -> WAV + Gemini transcription (when API key is set) with RMS silence auto-stop.
- * 2) Android SpeechRecognizer fallback when offline / no API key is configured.
- * 3) Executing Rust-built Gemini HTTP tasks via HttpsURLConnection.
+ * Low-latency Android audio capture + Rust VoiceWriter controller.
+ * - Prefers live streaming Android SpeechRecognizer (fast endpointing + real-time partial text).
+ * - Commits pure Rust pipeline output synchronously (<1ms) with zero network wait.
+ * - Falls back to PCM AudioRecord + Gemini only when system SpeechRecognizer is unavailable.
+ * - Optionally refines/translates asynchronously in background when refine/translate mode is active.
  */
 class VoiceController(
     private val context: Context,
     private val engine: KbEngine,
     private val onLevel: (Float) -> Unit,
     private val onStatus: (String) -> Unit,
+    private val onPartialText: (String) -> Unit = {},
     private val onResultJson: (String) -> Unit,
+    private val onCloudUpgrade: (originalCommitted: String, upgradedResultJson: String) -> Unit = { _, _ -> },
     private val onRecordingChanged: (Boolean) -> Unit,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -44,6 +46,7 @@ class VoiceController(
     private var recording = false
     private var audioRecord: AudioRecord? = null
     private var speechRecognizer: SpeechRecognizer? = null
+    private var lastPartialText = ""
 
     fun isRecording(): Boolean = recording
 
@@ -52,7 +55,12 @@ class VoiceController(
             PackageManager.PERMISSION_GRANTED
     }
 
-    fun startCapture(autoStopOnSilence: Boolean, useCloudTranscribe: Boolean, existingDraft: String) {
+    fun startCapture(
+        autoStopOnSilence: Boolean,
+        useCloudTranscribe: Boolean,
+        existingDraft: String,
+        preferredLocale: String = "en-US",
+    ) {
         if (recording) {
             stopCapture()
             return
@@ -62,28 +70,35 @@ class VoiceController(
             return
         }
 
-        if (useCloudTranscribe) {
+        lastPartialText = ""
+        if (SpeechRecognizer.isRecognitionAvailable(context)) {
+            startSystemSpeechCapture(existingDraft, preferredLocale, useCloudTranscribe, autoStopOnSilence)
+        } else if (useCloudTranscribe) {
             startPcmCapture(autoStopOnSilence, existingDraft)
         } else {
-            startSystemSpeechCapture(existingDraft)
+            onStatus("Speech service unavailable")
         }
     }
 
     fun stopCapture() {
         recording = false
         mainHandler.post {
-            speechRecognizer?.stopListening()
+            try {
+                speechRecognizer?.stopListening()
+            } catch (_: Throwable) {
+            }
             onRecordingChanged(false)
             onLevel(0f)
         }
     }
 
-    private fun startSystemSpeechCapture(existingDraft: String) {
+    private fun startSystemSpeechCapture(
+        existingDraft: String,
+        preferredLocale: String,
+        fallbackToCloudPcm: Boolean,
+        autoStopOnSilence: Boolean,
+    ) {
         mainHandler.post {
-            if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-                startPcmCapture(true, existingDraft)
-                return@post
-            }
             try {
                 speechRecognizer?.destroy()
                 val rec = SpeechRecognizer.createSpeechRecognizer(context)
@@ -104,23 +119,39 @@ class VoiceController(
                         recording = false
                         onRecordingChanged(false)
                         onLevel(0f)
-                        onStatus("Auto-correcting...")
                     }
                     override fun onError(error: Int) {
                         recording = false
                         onRecordingChanged(false)
                         onLevel(0f)
-                        onStatus("Voice ready")
+                        val rescued = lastPartialText.trim()
+                        lastPartialText = ""
+                        if (rescued.isNotEmpty()) {
+                            processTranscript(rescued, existingDraft)
+                            return
+                        }
+                        if (fallbackToCloudPcm &&
+                            (error == SpeechRecognizer.ERROR_NETWORK ||
+                                error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
+                                error == SpeechRecognizer.ERROR_SERVER)
+                        ) {
+                            startPcmCapture(autoStopOnSilence, existingDraft)
+                        } else {
+                            onPartialText("")
+                            onStatus("Voice ready")
+                        }
                     }
                     override fun onResults(results: Bundle?) {
                         recording = false
                         onRecordingChanged(false)
                         onLevel(0f)
                         val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        val text = list?.firstOrNull()?.trim().orEmpty()
+                        val text = list?.firstOrNull()?.trim().orEmpty().ifEmpty { lastPartialText.trim() }
+                        lastPartialText = ""
                         if (text.isNotEmpty()) {
                             processTranscript(text, existingDraft)
                         } else {
+                            onPartialText("")
                             onStatus("Voice ready")
                         }
                     }
@@ -128,7 +159,9 @@ class VoiceController(
                         val list = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         val partial = list?.firstOrNull()?.trim().orEmpty()
                         if (partial.isNotEmpty()) {
-                            onStatus(partial.take(26))
+                            lastPartialText = partial
+                            onPartialText(partial)
+                            onStatus(partial.take(24))
                         }
                     }
                     override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -137,12 +170,22 @@ class VoiceController(
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, preferredLocale)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, preferredLocale)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 600L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 450L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 300L)
                 }
                 rec.startListening(intent)
             } catch (_: Throwable) {
                 recording = false
                 onRecordingChanged(false)
-                onStatus("Voice ready")
+                if (fallbackToCloudPcm) {
+                    startPcmCapture(autoStopOnSilence, existingDraft)
+                } else {
+                    onStatus("Voice ready")
+                }
             }
         }
     }
@@ -165,7 +208,7 @@ class VoiceController(
             )
             if (ar.state != AudioRecord.STATE_INITIALIZED) {
                 ar.release()
-                startSystemSpeechCapture(existingDraft)
+                mainHandler.post { onStatus("Mic unavailable") }
                 return
             }
 
@@ -201,15 +244,15 @@ class VoiceController(
 
                             val now = System.currentTimeMillis()
                             if (autoStopOnSilence) {
-                                if (norm > 0.08f) {
+                                if (norm > 0.06f) {
                                     hasSpoken = true
                                     silenceStartMs = 0L
                                 } else if (hasSpoken) {
                                     if (silenceStartMs == 0L) silenceStartMs = now
-                                    if (now - silenceStartMs > 1800L) {
+                                    if (now - silenceStartMs > 700L) {
                                         recording = false
                                     }
-                                } else if (now - startMs > 8000L) {
+                                } else if (now - startMs > 4500L) {
                                     recording = false
                                 }
                             }
@@ -229,7 +272,7 @@ class VoiceController(
                 }
 
                 val pcm = pcmOut.toByteArray()
-                if (pcm.size > 3200) {
+                if (pcm.size > 2400) {
                     val wav = wrapWav(pcm, sampleRate, 1, 16)
                     val b64 = Base64.encodeToString(wav, Base64.NO_WRAP)
                     transcribeAndProcess(b64, "audio/wav", existingDraft)
@@ -267,22 +310,59 @@ class VoiceController(
     }
 
     fun processTranscript(transcript: String, existingDraft: String = "") {
-        mainHandler.post { onStatus("Auto-correcting...") }
+        // 1) Synchronous pure-Rust pipeline (<1ms) commits immediately with zero network wait.
+        val localJson = engine.processVoiceLocal(transcript, existingDraft)
+        val emitInstant = {
+            onResultJson(localJson)
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            emitInstant()
+        } else {
+            mainHandler.post(emitInstant)
+        }
+
+        // 2) Only invoke Gemini asynchronously when API key is set AND cloud refine/translate adds value.
+        val localRes = try {
+            JSONObject(localJson)
+        } catch (_: Throwable) {
+            return
+        }
+        if (localRes.optBoolean("blocked", false)) return
+
+        val settingsObj = try {
+            JSONObject(engine.getVoiceSettingsJson())
+        } catch (_: Throwable) {
+            return
+        }
+        val hasApiKey = settingsObj.optString("gemini_api_key", "").isNotBlank()
+        if (!hasApiKey) return
+
+        val outputMode = settingsObj.optString("output_mode", "auto")
+        val cmd = localRes.optJSONObject("intent")?.optString("command", "") ?: ""
+        val needsCloudAi = outputMode == "refine" ||
+            outputMode == "translate" ||
+            cmd == "refine" ||
+            cmd == "translate_en" ||
+            cmd == "translate_bn"
+        if (!needsCloudAi) return
+
+        val committedText = localRes.optString("processed_text", "").trim()
+        if (committedText.isEmpty()) return
+
         executor.execute {
             val geminiTask = engine.buildGeminiPipelineTask(transcript)
-            val resultJson = if (geminiTask.isNotEmpty()) {
-                val rawResp = executeHttpTask(geminiTask)
-                if (rawResp != null) {
-                    engine.applyGeminiPipelineResponse(transcript, rawResp, existingDraft)
-                } else {
-                    engine.processVoiceLocal(transcript, existingDraft)
-                }
-            } else {
-                engine.processVoiceLocal(transcript, existingDraft)
+            if (geminiTask.isEmpty()) return@execute
+            val rawResp = executeHttpTask(geminiTask) ?: return@execute
+            val upgradedJson = engine.applyGeminiPipelineResponse(transcript, rawResp, existingDraft)
+            val upgradedText = try {
+                JSONObject(upgradedJson).optString("processed_text", "").trim()
+            } catch (_: Throwable) {
+                ""
             }
-
-            mainHandler.post {
-                onResultJson(resultJson)
+            if (upgradedText.isNotEmpty() && upgradedText != committedText) {
+                mainHandler.post {
+                    onCloudUpgrade(committedText, upgradedJson)
+                }
             }
         }
     }
@@ -294,10 +374,11 @@ class VoiceController(
             val body = obj.getString("body_json")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 12_000
-                readTimeout = 20_000
+                connectTimeout = 6_000
+                readTimeout = 10_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("Connection", "Keep-Alive")
             }
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
             val code = conn.responseCode

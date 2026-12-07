@@ -2,9 +2,11 @@ package com.example.twkb
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -13,17 +15,13 @@ import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.view.Gravity
 import android.view.View
+import android.view.Window
 import android.view.inputmethod.InputMethodManager
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
-import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.SeekBar
-import android.widget.Spinner
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONArray
@@ -31,10 +29,10 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * Companion setup & Vellum Voice configuration screen:
- * - Enable/Select Vellum Keyboard & request Microphone permission
- * - Configure Rust VoiceWriter settings (Auto-Correct Before Send, Language, Output Mode, Tone, Relationship, Vocabulary, optional Gemini API key)
- * - Live test chat & voice auto-correction powered directly by the Rust core
+ * Vellum companion Settings screen:
+ * - Styled end-to-end in Typewriter Cream + Red Accent Neumorphism (Light, Dark & System adaptive)
+ * - 100% English UI
+ * - Automatically requests Microphone permission and suggests enabling/switching to Vellum on launch.
  */
 class SettingsActivity : Activity() {
 
@@ -42,73 +40,120 @@ class SettingsActivity : Activity() {
     private lateinit var engine: KbEngine
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private var pal: NeumorphicTheme.Palette? = null
+    private var statusBadge: TextView? = null
+    private var micPermissionBtn: View? = null
+
+    private var autoMicPrompted = false
+    private var autoKeyboardSuggested = false
+    private var waitingForImeEnable = false
+    private var pendingSwitchPicker = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        requestWindowFeature(Window.FEATURE_NO_TITLE)
         super.onCreate(savedInstanceState)
+
         engine = KbEngine()
         prefs.getString("voice_settings", null)?.let {
             if (it.isNotBlank()) engine.setVoiceSettingsJson(it)
         }
 
+        val palette = NeumorphicTheme.paletteFor(this)
+        pal = palette
+        NeumorphicTheme.applySystemBars(this, palette)
+
         val d = resources.displayMetrics.density
-        val pad = (18 * d).toInt()
+        val pad = (14 * d).toInt()
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
             setPadding(pad, pad, pad, pad)
         }
 
-        fun title(s: String) = TextView(this).apply {
-            text = s
-            textSize = 20f
-            setPadding(0, (10 * d).toInt(), 0, (6 * d).toInt())
+        // --- Hero Header Card ---
+        val heroCard = NeumorphicTheme.raisedCard(this, palette).apply {
+            val headerRow = LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            headerRow.addView(NeumorphicTheme.miniKeyBadge(this@SettingsActivity, palette, "V", 32f).apply {
+                (layoutParams as LinearLayout.LayoutParams).rightMargin = (12 * d).toInt()
+            })
+            val titleCol = LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+            titleCol.addView(TextView(this@SettingsActivity).apply {
+                text = "Vellum"
+                textSize = 22f
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(palette.primaryText)
+            })
+            titleCol.addView(TextView(this@SettingsActivity).apply {
+                text = "Typewriter Keyboard · Instant Voice & Rust Engine"
+                textSize = 12.5f
+                setTextColor(palette.secondaryText)
+            })
+            headerRow.addView(titleCol)
+            addView(headerRow)
         }
+        root.addView(heroCard)
 
-        fun subtitle(s: String) = TextView(this).apply {
-            text = s
+        // --- Section 1: Keyboard Setup ---
+        val setupCard = NeumorphicTheme.raisedCard(this, palette)
+        setupCard.addView(NeumorphicTheme.sectionHeader(this, palette, "Keyboard Setup"))
+
+        val badge = TextView(this).apply {
             textSize = 13f
-            setPadding(0, (4 * d).toInt(), 0, (6 * d).toInt())
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setPadding((2 * d).toInt(), 0, 0, (8 * d).toInt())
         }
+        statusBadge = badge
+        setupCard.addView(badge)
 
-        fun button(s: String, onClick: () -> Unit) = Button(this).apply {
-            text = s
-            setOnClickListener { onClick() }
-        }
-
-        root.addView(title("Vellum · Voice & Typewriter"))
-        root.addView(button("1. কিবোর্ড চালু করুন (Enable Keyboard)") {
+        setupCard.addView(NeumorphicTheme.neuButton(this, palette, "1. Enable Vellum Keyboard", primaryAccent = true) {
+            waitingForImeEnable = true
             startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
         })
-        root.addView(button("2. কিবোর্ড বেছে নিন (Select Keyboard)") {
-            (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
+        setupCard.addView(NeumorphicTheme.neuButton(this, palette, "2. Switch Active Keyboard") {
+            openKeyboardPicker()
         })
 
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            root.addView(button("3. মাইক্রোফোন পারমিশন দিন (Allow Mic)") {
-                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
-            })
+        val micBtn = NeumorphicTheme.neuButton(this, palette, "3. Allow Microphone Access") {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
         }
+        micPermissionBtn = micBtn
+        setupCard.addView(micBtn)
+        root.addView(setupCard)
 
-        // --- Sound Settings ---
-        root.addView(title("টাইপরাইটার সাউন্ড"))
-        root.addView(Switch(this).apply {
-            text = "টাইপরাইটারের আওয়াজ"
-            isChecked = prefs.getBoolean("sound", true)
-            setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("sound", on).apply() }
-        })
-        root.addView(subtitle("ভলিউম"))
-        root.addView(SeekBar(this).apply {
-            max = 100
-            progress = (prefs.getFloat("volume", 0.8f) * 100).toInt()
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                    prefs.edit().putFloat("volume", p / 100f).apply()
-                }
-                override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
-            })
-        })
+        // --- Section 2: Typewriter Sound ---
+        val soundCard = NeumorphicTheme.raisedCard(this, palette)
+        soundCard.addView(NeumorphicTheme.sectionHeader(this, palette, "Typewriter Sound"))
+        soundCard.addView(
+            NeumorphicTheme.neuSwitchRow(
+                context = this,
+                pal = palette,
+                title = "Mechanical Key Sounds",
+                subtitle = "Classic typewriter strike & carriage audio",
+                initialChecked = prefs.getBoolean("sound", true)
+            ) { on ->
+                prefs.edit().putBoolean("sound", on).apply()
+            }
+        )
+        soundCard.addView(NeumorphicTheme.fieldLabel(this, palette, "Sound Volume"))
+        soundCard.addView(
+            NeumorphicTheme.neuSeekBar(
+                context = this,
+                pal = palette,
+                initialProgress = (prefs.getFloat("volume", 0.8f) * 100).toInt()
+            ) { p ->
+                prefs.edit().putFloat("volume", p / 100f).apply()
+            }
+        )
+        root.addView(soundCard)
 
-        // --- Vellum Voice Engine (Rust) Settings ---
+        // --- Section 3: Voice & Auto-Correct (Rust Engine) ---
         val settingsObj = JSONObject(engine.getVoiceSettingsJson())
 
         fun saveSettings() {
@@ -117,76 +162,81 @@ class SettingsActivity : Activity() {
             prefs.edit().putString("voice_settings", json).apply()
         }
 
-        root.addView(title("Vellum Voice Engine (Rust)"))
+        val voiceCard = NeumorphicTheme.raisedCard(this, palette)
+        voiceCard.addView(NeumorphicTheme.sectionHeader(this, palette, "Voice & Auto-Correct (Rust)"))
 
-        root.addView(Switch(this).apply {
-            text = "Auto-Correct Before Send (Chat & Typing)"
-            isChecked = settingsObj.optBoolean("auto_correct_before_send", true)
-            setOnCheckedChangeListener { _, on ->
+        voiceCard.addView(
+            NeumorphicTheme.neuSwitchRow(
+                context = this,
+                pal = palette,
+                title = "Auto-Correct Before Send",
+                subtitle = "Cleans speech & typed lines in chat and text apps",
+                initialChecked = settingsObj.optBoolean("auto_correct_before_send", true)
+            ) { on ->
                 settingsObj.put("auto_correct_before_send", on)
                 saveSettings()
             }
-        })
+        )
 
-        root.addView(Switch(this).apply {
-            text = "Background Voice Auto-Stop on Pause"
-            isChecked = settingsObj.optBoolean("background_auto_listen", true)
-            setOnCheckedChangeListener { _, on ->
+        voiceCard.addView(
+            NeumorphicTheme.neuSwitchRow(
+                context = this,
+                pal = palette,
+                title = "Fast Silence Auto-Stop",
+                subtitle = "Stops mic automatically right after you pause speaking",
+                initialChecked = settingsObj.optBoolean("background_auto_listen", true)
+            ) { on ->
                 settingsObj.put("background_auto_listen", on)
                 saveSettings()
             }
-        })
+        )
 
-        root.addView(Switch(this).apply {
-            text = "Context-Aware Error Fix"
-            isChecked = settingsObj.optBoolean("enable_context_fix", true)
-            setOnCheckedChangeListener { _, on ->
+        voiceCard.addView(
+            NeumorphicTheme.neuSwitchRow(
+                context = this,
+                pal = palette,
+                title = "Context-Aware Error Fix",
+                subtitle = "Resolves Bangla, Banglish & English intent from recent words",
+                initialChecked = settingsObj.optBoolean("enable_context_fix", true)
+            ) { on ->
                 settingsObj.put("enable_context_fix", on)
                 saveSettings()
             }
-        })
+        )
 
-        fun addSpinner(label: String, key: String, options: List<String>) {
-            root.addView(subtitle(label))
-            val spinner = Spinner(this)
-            spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, options)
+        fun addNeuSpinner(label: String, key: String, options: List<String>) {
+            voiceCard.addView(NeumorphicTheme.fieldLabel(this, palette, label))
             val current = settingsObj.optString(key, options.first())
-            val idx = options.indexOf(current).coerceAtLeast(0)
-            spinner.setSelection(idx)
-            spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(p0: AdapterView<*>?, p1: View?, pos: Int, p3: Long) {
-                    settingsObj.put(key, options[pos])
-                    saveSettings()
-                }
-                override fun onNothingSelected(p0: AdapterView<*>?) {}
-            }
-            root.addView(spinner)
+            voiceCard.addView(NeumorphicTheme.neuSpinner(this, palette, options, current) { chosen ->
+                settingsObj.put(key, chosen)
+                saveSettings()
+            })
         }
 
-        addSpinner("Language Mode", "language_mode", listOf("auto", "bangla", "english", "banglish"))
-        addSpinner("Output Mode", "output_mode", listOf("auto", "clean", "refine", "translate"))
-        addSpinner("Target Language", "target_language", listOf("en", "bn"))
-        addSpinner("Refinement Tone", "tone", listOf("polite", "formal", "friendly", "respectful"))
-        addSpinner("Recipient Relationship", "relationship", listOf("customer", "colleague", "boss", "friend", "family", "unknown"))
+        addNeuSpinner("Language Mode", "language_mode", listOf("auto", "bangla", "english", "banglish"))
+        addNeuSpinner("Output Mode", "output_mode", listOf("auto", "clean", "refine", "translate"))
+        addNeuSpinner("Target Language", "target_language", listOf("en", "bn"))
+        addNeuSpinner("Refinement Tone", "tone", listOf("polite", "formal", "friendly", "respectful"))
+        addNeuSpinner("Recipient Relationship", "relationship", listOf("customer", "colleague", "boss", "friend", "family", "unknown"))
 
-        root.addView(subtitle("Custom Vocabulary (comma-separated)"))
+        voiceCard.addView(NeumorphicTheme.fieldLabel(this, palette, "Custom Vocabulary (comma-separated)"))
         val vocabArr = settingsObj.optJSONArray("custom_vocabulary") ?: JSONArray()
         val vocabJoined = (0 until vocabArr.length()).joinToString(", ") { vocabArr.getString(it) }
         val vocabInput = EditText(this).apply {
             setText(vocabJoined)
-            hint = "Webix Solution, Tanvir, Mirpur 12, Gulshan 2, COD"
+            hint = "Vellum, Webix Solution, Tanvir, Mirpur 12, Gulshan 2"
         }
-        root.addView(vocabInput)
+        voiceCard.addView(NeumorphicTheme.neuInsetField(this, palette, vocabInput))
 
-        root.addView(subtitle("Gemini API Key (Optional — Offline Rust works without key)"))
+        voiceCard.addView(NeumorphicTheme.fieldLabel(this, palette, "Gemini API Key (Optional — Offline Rust works without key)"))
         val apiKeyInput = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setText(settingsObj.optString("gemini_api_key", ""))
             hint = "AIza..."
         }
-        root.addView(apiKeyInput)
+        voiceCard.addView(NeumorphicTheme.neuInsetField(this, palette, apiKeyInput))
 
-        root.addView(button("Save Vocabulary & Key") {
+        voiceCard.addView(NeumorphicTheme.neuButton(this, palette, "Save Vocabulary & API Key") {
             val terms = vocabInput.text.toString()
                 .split(",")
                 .map { it.trim() }
@@ -196,15 +246,18 @@ class SettingsActivity : Activity() {
             saveSettings()
             Toast.makeText(this, "Saved to Rust engine", Toast.LENGTH_SHORT).show()
         })
+        root.addView(voiceCard)
 
-        // --- Live Rust Auto-Correct Test Box ---
-        root.addView(title("লাইভ টেস্ট (Auto-Correct Before Send)"))
+        // --- Section 4: Live Rust Auto-Correct Test ---
+        val testCard = NeumorphicTheme.raisedCard(this, palette)
+        testCard.addView(NeumorphicTheme.sectionHeader(this, palette, "Live Rust Auto-Correct Test"))
         val testInput = EditText(this).apply {
-            hint = "এখানে টাইপ বা ভয়েস দিন (যেমন: bhai parcel ta kal pathay dimu)"
+            hint = "Type or dictate a sample phrase (e.g. bhai parcel ta kal pathay dimu)"
         }
         val testOutput = TextView(this).apply {
-            textSize = 14f
-            setPadding(0, (8 * d).toInt(), 0, (12 * d).toInt())
+            textSize = 13.5f
+            setTextColor(palette.secondaryText)
+            setPadding((4 * d).toInt(), (8 * d).toInt(), (4 * d).toInt(), (4 * d).toInt())
         }
 
         fun runLocalTest(input: String) {
@@ -232,22 +285,170 @@ class SettingsActivity : Activity() {
                 if (text.trim().length < 4) return
                 val r = Runnable { runLocalTest(text) }
                 testPending = r
-                mainHandler.postDelayed(r, 1100)
+                mainHandler.postDelayed(r, 900)
             }
         })
 
-        root.addView(testInput)
-        root.addView(button("Test Rust Auto-Correct Now") {
+        testCard.addView(NeumorphicTheme.neuInsetField(this, palette, testInput))
+        testCard.addView(NeumorphicTheme.neuButton(this, palette, "Test Auto-Correct Now") {
             runLocalTest(testInput.text.toString())
         })
-        root.addView(testOutput)
+        testCard.addView(testOutput)
+        root.addView(testCard)
 
-        root.addView(button("নতুন ভাষার লেআউট (.json) ইমপোর্ট") { pickLayout() })
+        // --- Section 5: Languages & Layouts ---
+        val langCard = NeumorphicTheme.raisedCard(this, palette)
+        langCard.addView(NeumorphicTheme.sectionHeader(this, palette, "Languages & Layouts"))
+        langCard.addView(NeumorphicTheme.neuButton(this, palette, "Install Languages Online", primaryAccent = true) {
+            OnlineLayoutInstaller.showDialog(this, settingsObj.optString("gemini_api_key", ""))
+        })
+        langCard.addView(NeumorphicTheme.neuButton(this, palette, "Import Custom Layout (.json)") {
+            pickLayout()
+        })
+        root.addView(langCard)
 
+        // --- Section 6: About / Credits (at the very bottom) ---
         root.addView(AboutCreditsSection.create(this))
 
-        val scroll = ScrollView(this).apply { addView(root) }
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(palette.screenBg)
+            addView(root)
+        }
         setContentView(scroll)
+
+        refreshSetupStatus()
+        runLaunchAutoOnboarding()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshSetupStatus()
+        if (waitingForImeEnable) {
+            waitingForImeEnable = false
+            if (isVellumEnabled() && !isVellumSelected()) {
+                pendingSwitchPicker = true
+            }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            refreshSetupStatus()
+            if (pendingSwitchPicker) {
+                pendingSwitchPicker = false
+                mainHandler.postDelayed({
+                    if (!isFinishing && !isVellumSelected()) {
+                        openKeyboardPicker()
+                    }
+                }, 220L)
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        refreshSetupStatus()
+        if (requestCode == REQ_MIC) {
+            suggestKeyboardSetupIfNeeded()
+        }
+    }
+
+    private fun runLaunchAutoOnboarding() {
+        val micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!micGranted && !autoMicPrompted) {
+            autoMicPrompted = true
+            mainHandler.postDelayed({
+                if (!isFinishing) {
+                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
+                }
+            }, 250L)
+            return
+        }
+        suggestKeyboardSetupIfNeeded()
+    }
+
+    private fun isVellumEnabled(): Boolean {
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+        return imm.enabledInputMethodList.any { it.packageName == packageName }
+    }
+
+    private fun isVellumSelected(): Boolean {
+        val currentDefault = try {
+            Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD).orEmpty()
+        } catch (_: Throwable) {
+            ""
+        }
+        return currentDefault.startsWith("$packageName/")
+    }
+
+    private fun openKeyboardPicker() {
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.showInputMethodPicker()
+        Toast.makeText(this, "Choose Vellum as your active keyboard", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun suggestKeyboardSetupIfNeeded() {
+        if (autoKeyboardSuggested || isFinishing) return
+        val enabled = isVellumEnabled()
+        val selected = isVellumSelected()
+        if (enabled && selected) return
+
+        autoKeyboardSuggested = true
+        mainHandler.postDelayed({
+            if (isFinishing) return@postDelayed
+            if (!isVellumEnabled()) {
+                AlertDialog.Builder(this)
+                    .setTitle("Enable Vellum Keyboard")
+                    .setMessage("Turn on Vellum in System Keyboard Settings to start typing and using instant voice input.")
+                    .setPositiveButton("Enable Now") { _, _ ->
+                        waitingForImeEnable = true
+                        startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+                    }
+                    .setNegativeButton("Later", null)
+                    .show()
+            } else if (!isVellumSelected()) {
+                AlertDialog.Builder(this)
+                    .setTitle("Switch to Vellum Keyboard")
+                    .setMessage("Vellum is enabled! Switch your active keyboard to Vellum now.")
+                    .setPositiveButton("Switch Now") { _, _ ->
+                        openKeyboardPicker()
+                    }
+                    .setNegativeButton("Later", null)
+                    .show()
+            }
+        }, 320L)
+    }
+
+    private fun refreshSetupStatus() {
+        val palette = pal ?: return
+        val micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        micPermissionBtn?.visibility = if (micGranted) View.GONE else View.VISIBLE
+
+        val enabled = isVellumEnabled()
+        val selected = isVellumSelected()
+        statusBadge?.apply {
+            when {
+                enabled && selected -> {
+                    text = "Status: Vellum is active & ready ✓"
+                    setTextColor(palette.secondaryText)
+                }
+                enabled -> {
+                    text = "Status: Enabled — Switch active keyboard to Vellum"
+                    setTextColor(palette.accent)
+                }
+                else -> {
+                    text = "Status: Not enabled yet — Enable Vellum below"
+                    setTextColor(palette.accent)
+                }
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -263,7 +464,7 @@ class SettingsActivity : Activity() {
         startActivityForResult(i, REQ_IMPORT)
     }
 
-    @Deprecated("Fine for a tiny settings screen")
+    @Deprecated("Fine for a compact settings screen")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_IMPORT && resultCode == RESULT_OK) {
@@ -274,20 +475,19 @@ class SettingsActivity : Activity() {
     private fun importLayout(uri: Uri) {
         val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
         if (text == null) {
-            Toast.makeText(this, "ফাইল পড়া যায়নি", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Could not read file", Toast.LENGTH_SHORT).show()
             return
         }
-        // Validate with the same Rust parser the keyboard uses.
         val probe = KbEngine()
         val ok = probe.addLayout(text) >= 0
         probe.destroy()
         if (!ok) {
-            Toast.makeText(this, "লেআউট ফাইলটা ঠিক নেই (base layer লাগবে)", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Invalid layout file (missing base layer)", Toast.LENGTH_LONG).show()
             return
         }
         val dir = File(filesDir, "layouts").apply { mkdirs() }
         File(dir, "imported_${System.currentTimeMillis()}.json").writeText(text)
-        Toast.makeText(this, "লেআউট যোগ হয়েছে। কিবোর্ডে 🌐 চাপলে পাবেন", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "Layout added! Tap the globe key on the keyboard to switch.", Toast.LENGTH_LONG).show()
     }
 
     companion object {

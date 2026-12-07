@@ -133,7 +133,7 @@ Stages to execute:
         "contents": [{ "parts": [{ "text": prompt }] }],
         "generationConfig": {
             "responseMimeType": "application/json",
-            "thinkingConfig": { "thinkingLevel": "LOW" },
+            "thinkingConfig": { "thinkingLevel": "MINIMAL" },
             "responseSchema": {
                 "type": "OBJECT",
                 "properties": {

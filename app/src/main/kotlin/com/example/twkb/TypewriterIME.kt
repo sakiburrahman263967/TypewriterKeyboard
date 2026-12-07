@@ -21,6 +21,7 @@ class TypewriterIME : InputMethodService() {
 
     private val prefs by lazy { getSharedPreferences("twkb", Context.MODE_PRIVATE) }
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val loadedCustomLayouts = HashSet<String>()
 
     private var lastAutoCorrectedText = ""
     private val pauseAutoCorrectRunnable = Runnable {
@@ -40,7 +41,9 @@ class TypewriterIME : InputMethodService() {
             engine = engine,
             onLevel = { lvl -> kbView?.setVoiceLevel(lvl) },
             onStatus = { status -> kbView?.setVoiceStatus(status) },
+            onPartialText = ::handleVoicePartial,
             onResultJson = ::handlePipelineResultJson,
+            onCloudUpgrade = ::handleCloudUpgrade,
             onRecordingChanged = { rec -> kbView?.setVoiceRecording(rec) }
         )
     }
@@ -62,6 +65,7 @@ class TypewriterIME : InputMethodService() {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         syncVoiceSettingsFromPrefs()
+        reloadNewCustomLayouts()
         kbView?.refreshTheme()
         kbView?.setVoiceStatus("")
     }
@@ -95,15 +99,39 @@ class TypewriterIME : InputMethodService() {
         prefs.edit().putString("voice_settings", engine.getVoiceSettingsJson()).apply()
     }
 
-    /** Bundled layouts first, then anything the user imported. */
+    /** Bundled layouts first, then anything the user imported or installed online. */
     private fun loadLayouts() {
         val bundled = assets.list("layouts")?.sorted().orEmpty()
         for (name in bundled) {
             val json = assets.open("layouts/$name").bufferedReader().use { it.readText() }
             engine.addLayout(json)
         }
-        File(filesDir, "layouts").listFiles()?.sortedBy { it.name }?.forEach {
-            engine.addLayout(it.readText())
+        File(filesDir, "layouts").listFiles()?.sortedBy { it.name }?.forEach { file ->
+            if (engine.addLayout(file.readText()) >= 0) {
+                loadedCustomLayouts.add(file.name)
+            }
+        }
+    }
+
+    private fun reloadNewCustomLayouts() {
+        val dir = File(filesDir, "layouts")
+        val files = dir.listFiles()?.sortedBy { it.name }.orEmpty()
+        var added = false
+        for (file in files) {
+            if (!loadedCustomLayouts.contains(file.name)) {
+                val ok = try {
+                    engine.addLayout(file.readText()) >= 0
+                } catch (_: Throwable) {
+                    false
+                }
+                if (ok) {
+                    loadedCustomLayouts.add(file.name)
+                    added = true
+                }
+            }
+        }
+        if (added) {
+            kbView?.reloadKeys()
         }
     }
 
@@ -113,11 +141,23 @@ class TypewriterIME : InputMethodService() {
             kbView?.setVoiceStatus("Mic needed")
             return
         }
+        mainHandler.removeCallbacks(pauseAutoCorrectRunnable)
         val settingsObj = JSONObject(engine.getVoiceSettingsJson())
         val autoStop = settingsObj.optBoolean("background_auto_listen", true)
         val hasApiKey = settingsObj.optString("gemini_api_key", "").isNotBlank()
+        val langMode = settingsObj.optString("language_mode", "auto")
+        val locale = when (langMode) {
+            "bangla", "banglish" -> "bn-BD"
+            "english" -> "en-US"
+            else -> if (engine.layoutName().contains("বাংলা")) "bn-BD" else "en-US"
+        }
         val beforeCursor = currentInputConnection?.getTextBeforeCursor(400, 0)?.toString().orEmpty()
-        voice.startCapture(autoStopOnSilence = autoStop, useCloudTranscribe = hasApiKey, existingDraft = beforeCursor)
+        voice.startCapture(
+            autoStopOnSilence = autoStop,
+            useCloudTranscribe = hasApiKey,
+            existingDraft = beforeCursor,
+            preferredLocale = locale,
+        )
     }
 
     private fun onVoiceModeClick() {
@@ -219,8 +259,41 @@ class TypewriterIME : InputMethodService() {
         }
     }
 
+    private fun handleVoicePartial(partial: String) {
+        val ic = currentInputConnection ?: return
+        if (partial.isEmpty()) {
+            ic.setComposingText("", 1)
+            ic.finishComposingText()
+            return
+        }
+        ic.setComposingText(partial, 1)
+    }
+
+    private fun handleCloudUpgrade(originalCommitted: String, upgradedJson: String) {
+        val ic = currentInputConnection ?: return
+        val res = try {
+            JSONObject(upgradedJson)
+        } catch (_: Throwable) {
+            return
+        }
+        val upgraded = res.optString("processed_text", "").trim()
+        if (upgraded.isEmpty() || upgraded == originalCommitted) return
+
+        val before = ic.getTextBeforeCursor(originalCommitted.length + 12, 0)?.toString().orEmpty()
+        if (before.endsWith(originalCommitted)) {
+            ic.deleteSurroundingText(originalCommitted.length, 0)
+            ic.commitText(upgraded, 1)
+            lastAutoCorrectedText = upgraded
+            kbView?.setVoiceStatus("Refined")
+            mainHandler.postDelayed({ kbView?.setVoiceStatus("") }, 1200)
+        }
+    }
+
     private fun handlePipelineResultJson(jsonStr: String) {
         val ic = currentInputConnection ?: return
+        // Replace interim voice preview cleanly so raw partial speech is never duplicated
+        ic.setComposingText("", 1)
+        ic.finishComposingText()
         val res = try {
             JSONObject(jsonStr)
         } catch (_: Throwable) {

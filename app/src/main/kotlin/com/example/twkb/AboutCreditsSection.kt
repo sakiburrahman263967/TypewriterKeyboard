@@ -26,8 +26,8 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Self-contained "About / Credits" neumorphic + water theme card for SettingsActivity.
- * Supports Light, Dark, and System themes with zero external dependencies.
+ * Self-contained "About / Credits" card matching Vellum's typewriter cream + red accent theme
+ * across Light, Dark, and System themes, with zero external dependencies.
  */
 object AboutCreditsSection {
 
@@ -39,14 +39,21 @@ object AboutCreditsSection {
     )
 
     private class Palette(
-        val surfaceTop: Int,
-        val surfaceBottom: Int,
+        val cardTop: Int,
+        val cardBottom: Int,
+        val keyTop: Int,
+        val keyBottom: Int,
+        val keySide: Int,
         val highlight: Int,
         val shadow: Int,
         val border: Int,
         val insetDark: Int,
         val insetLight: Int,
         val accent: Int,
+        val accentTop: Int,
+        val accentBottom: Int,
+        val accentSide: Int,
+        val accentText: Int,
         val primaryText: Int,
         val secondaryText: Int,
         val mutedText: Int,
@@ -57,31 +64,45 @@ object AboutCreditsSection {
             Configuration.UI_MODE_NIGHT_YES
         return if (night) {
             Palette(
-                surfaceTop = 0xFF1A2533.toInt(),
-                surfaceBottom = 0xFF121A24.toInt(),
-                highlight = 0xFF263547.toInt(),
-                shadow = 0xFF080C11.toInt(),
-                border = 0xFF28384B.toInt(),
-                insetDark = 0xFF0A0F15.toInt(),
-                insetLight = 0xFF293A4E.toInt(),
-                accent = 0xFF38BDF8.toInt(),
-                primaryText = 0xFFF1F5F9.toInt(),
-                secondaryText = 0xFFCBD5E1.toInt(),
-                mutedText = 0xFF94A3B8.toInt(),
+                cardTop = 0xFF28282E.toInt(),
+                cardBottom = 0xFF1C1C21.toInt(),
+                keyTop = 0xFF3A3A40.toInt(),
+                keyBottom = 0xFF2A2A2F.toInt(),
+                keySide = 0xFF141416.toInt(),
+                highlight = 0xFF42424A.toInt(),
+                shadow = 0xFF000000.toInt(),
+                border = 0xFF3A3A42.toInt(),
+                insetDark = 0xFF0E0E10.toInt(),
+                insetLight = 0xFF4C4C54.toInt(),
+                accent = 0xFFFF6B63.toInt(),
+                accentTop = 0xFFE24A42.toInt(),
+                accentBottom = 0xFFCB2F28.toInt(),
+                accentSide = 0xFF7E1713.toInt(),
+                accentText = 0xFFFFFFFF.toInt(),
+                primaryText = 0xFFF2EFE9.toInt(),
+                secondaryText = 0xFFC9C4B8.toInt(),
+                mutedText = 0xFF948F84.toInt(),
             )
         } else {
             Palette(
-                surfaceTop = 0xFFF1F7FC.toInt(),
-                surfaceBottom = 0xFFE3EEF7.toInt(),
+                cardTop = 0xFFFAF8F4.toInt(),
+                cardBottom = 0xFFECE9E2.toInt(),
+                keyTop = 0xFFFFFFFF.toInt(),
+                keyBottom = 0xFFF0EEEA.toInt(),
+                keySide = 0xFFD9D5CC.toInt(),
                 highlight = 0xFFFFFFFF.toInt(),
-                shadow = 0xFFB8CCE0.toInt(),
-                border = 0xFFD2E4F3.toInt(),
-                insetDark = 0xFFB4C8DD.toInt(),
+                shadow = 0xFF7A6E5A.toInt(),
+                border = 0xFFD8D3C9.toInt(),
+                insetDark = 0xFFC8C2B6.toInt(),
                 insetLight = 0xFFFFFFFF.toInt(),
-                accent = 0xFF0284C7.toInt(),
-                primaryText = 0xFF0F172A.toInt(),
-                secondaryText = 0xFF475569.toInt(),
-                mutedText = 0xFF64748B.toInt(),
+                accent = 0xFFCB2F28.toInt(),
+                accentTop = 0xFFE24A42.toInt(),
+                accentBottom = 0xFFCB2F28.toInt(),
+                accentSide = 0xFF9E1F1A.toInt(),
+                accentText = 0xFFFFFFFF.toInt(),
+                primaryText = 0xFF272522.toInt(),
+                secondaryText = 0xFF6B6760.toInt(),
+                mutedText = 0xFF8C8A85.toInt(),
             )
         }
     }
@@ -93,6 +114,8 @@ object AboutCreditsSection {
 
         val outerWrapper = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -105,33 +128,48 @@ object AboutCreditsSection {
         val card = NeumorphicCardLayout(context, pal).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
+            clipChildren = false
+            clipToPadding = false
             val hPad = dp(22f)
             val vPad = dp(24f)
             setPadding(hPad, vPad, hPad, vPad)
         }
 
-        // Header: "About the developer"
-        card.addView(TextView(context).apply {
+        // Small typewriter-key detail flanking the header
+        val headerRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(8f))
+        }
+
+        headerRow.addView(MiniTypewriterKeyBadge(context, pal, "V").apply {
+            val badgeSize = dp(24f)
+            layoutParams = LinearLayout.LayoutParams(badgeSize, badgeSize).apply {
+                rightMargin = dp(8f)
+            }
+        })
+
+        headerRow.addView(TextView(context).apply {
             text = context.getString(R.string.about_header)
             textSize = 12f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             letterSpacing = 0.08f
             setTextColor(pal.accent)
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(6f))
+            gravity = Gravity.CENTER_VERTICAL
         })
+        card.addView(headerRow)
 
-        // Name: "Sakibur Rahman"
+        // Name (large, bold): "Sakibur Rahman"
         card.addView(TextView(context).apply {
             text = context.getString(R.string.about_name)
-            textSize = 20f
+            textSize = 21f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setTextColor(pal.primaryText)
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(4f))
         })
 
-        // Subtitle: "Teledruvw · Made with 💧 and Kotlin"
+        // Subtitle: "Vellum · Made with ⌨️, Kotlin and Rust"
         card.addView(TextView(context).apply {
             text = context.getString(R.string.about_subtitle)
             textSize = 13.5f
@@ -140,17 +178,25 @@ object AboutCreditsSection {
             setPadding(0, 0, 0, dp(4f))
         })
 
-        // Version line from PackageManager / BuildConfig
+        // Version line read dynamically from PackageManager / BuildConfig
         val versionName = resolveVersionName(context)
         card.addView(TextView(context).apply {
             text = context.getString(R.string.about_version_format, versionName)
             textSize = 12f
             setTextColor(pal.mutedText)
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(16f))
+            setPadding(0, 0, 0, dp(10f))
         })
 
-        // Wrapping centered row of round neumorphic social icon buttons
+        // Subtle crimson divider accent
+        card.addView(View(context).apply {
+            setBackgroundColor((pal.accent and 0x00FFFFFF) or (0x44 shl 24))
+            layoutParams = LinearLayout.LayoutParams(dp(44f), dp(2f)).apply {
+                bottomMargin = dp(14f)
+            }
+        })
+
+        // Centered wrapping FlowRow of 52dp round neumorphic keycap social buttons
         val flowRow = CenteredFlowLayout(
             context = context,
             horizontalGapPx = dp(12f),
@@ -266,8 +312,51 @@ object AboutCreditsSection {
     }
 
     /**
-     * Raised neumorphic card drawing outer highlight & shadow inside an internal inset
-     * so surrounding ScrollView / LinearLayout containers never clip the soft glow.
+     * Miniature raised red typewriter keycap emblem echoing KeyboardView's accent key.
+     */
+    private class MiniTypewriterKeyBadge(
+        context: Context,
+        private val pal: Palette,
+        private val legend: String,
+    ) : View(context) {
+        private val d = context.resources.displayMetrics.density
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            color = pal.accentText
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val cx = w / 2f
+            val cy = h / 2f - 1.2f * d
+            val r = min(w, h) / 2f - 1.5f * d
+            if (r <= 0f) return
+
+            // Key side wall
+            paint.shader = null
+            paint.color = pal.accentSide
+            canvas.drawCircle(cx, cy + 2f * d, r, paint)
+
+            // Red keycap top gradient
+            paint.shader = LinearGradient(
+                0f, cy - r, 0f, cy + r,
+                pal.accentTop, pal.accentBottom,
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(cx, cy, r, paint)
+            paint.shader = null
+
+            textPaint.textSize = r * 1.05f
+            val fm = textPaint.fontMetrics
+            canvas.drawText(legend, cx, cy - (fm.ascent + fm.descent) / 2f, textPaint)
+        }
+    }
+
+    /**
+     * Raised typewriter-cream / dark-charcoal neumorphic card with internal shadow inset.
      */
     private class NeumorphicCardLayout(
         context: Context,
@@ -304,22 +393,22 @@ object AboutCreditsSection {
             rect.set(l - off, t - off, r - off * 0.5f, b - off * 0.5f)
             canvas.drawRoundRect(rect, radius, radius, paint)
 
-            // Bottom-right soft shadow
-            paint.color = (pal.shadow and 0x00FFFFFF) or (0x66 shl 24)
+            // Bottom-right soft warm shadow
+            paint.color = (pal.shadow and 0x00FFFFFF) or (0x44 shl 24)
             rect.set(l + off * 0.5f, t + off * 0.5f, r + off, b + off)
             canvas.drawRoundRect(rect, radius, radius, paint)
 
-            // Main surface gradient
+            // Card surface gradient
             rect.set(l, t, r, b)
             paint.shader = LinearGradient(
                 l, t, l, b,
-                pal.surfaceTop, pal.surfaceBottom,
+                pal.cardTop, pal.cardBottom,
                 Shader.TileMode.CLAMP
             )
             canvas.drawRoundRect(rect, radius, radius, paint)
             paint.shader = null
 
-            // Subtle water-glass rim
+            // Subtle cream/charcoal rim
             strokePaint.color = pal.border
             canvas.drawRoundRect(rect, radius, radius, strokePaint)
 
@@ -328,9 +417,9 @@ object AboutCreditsSection {
     }
 
     /**
-     * ~52dp circular neumorphic button:
-     * - Default: raised soft dual-shadow disc
-     * - Pressed: inset concave shadow + slight downward content nudge
+     * ~52dp circular neumorphic typewriter keycap button:
+     * - Default: raised soft shadow + subtle dished cap ring
+     * - Pressed: concave inset shadow + slight downward strike
      */
     private class NeumorphicCircleContainer(
         context: Context,
@@ -353,9 +442,9 @@ object AboutCreditsSection {
             super.drawableStateChanged()
             val child = if (childCount > 0) getChildAt(0) else null
             if (child != null) {
-                child.translationY = if (isPressed) 1.2f * d else 0f
-                child.scaleX = if (isPressed) 0.94f else 1f
-                child.scaleY = if (isPressed) 0.94f else 1f
+                child.translationY = if (isPressed) 1.4f * d else 0f
+                child.scaleX = if (isPressed) 0.93f else 1f
+                child.scaleY = if (isPressed) 0.93f else 1f
             }
             invalidate()
         }
@@ -369,51 +458,65 @@ object AboutCreditsSection {
             if (r <= 0f) return
 
             if (!isPressed) {
-                val off = 3.2f * d
-                // Outer raised top-left light glow
+                val off = 2.8f * d
+                // Outer raised top-left highlight
                 paint.shader = null
                 paint.color = (pal.highlight and 0x00FFFFFF) or (0x99 shl 24)
                 canvas.drawCircle(cx - off, cy - off, r, paint)
 
-                // Outer raised bottom-right shadow
-                paint.color = (pal.shadow and 0x00FFFFFF) or (0x7A shl 24)
+                // Outer raised bottom-right shadow + subtle keycap wall
+                paint.color = (pal.shadow and 0x00FFFFFF) or (0x4D shl 24)
                 canvas.drawCircle(cx + off, cy + off, r, paint)
 
-                // Convex face gradient
+                paint.color = pal.keySide
+                canvas.drawCircle(cx, cy + 1.8f * d, r - 0.5f * d, paint)
+
+                // Convex keycap top face
                 paint.shader = LinearGradient(
-                    0f, 0f, w, h,
-                    pal.surfaceTop, pal.surfaceBottom,
+                    0f, 0f, 0f, h,
+                    pal.keyTop, pal.keyBottom,
                     Shader.TileMode.CLAMP
                 )
-                canvas.drawCircle(cx, cy, r, paint)
+                canvas.drawCircle(cx, cy, r - 0.5f * d, paint)
                 paint.shader = null
 
-                strokePaint.strokeWidth = 1f * d
+                // Subtle dished center ring echoing KeyboardView keycaps
+                val dishR = r - 4f * d
+                if (dishR > 0f) {
+                    paint.shader = LinearGradient(
+                        0f, cy - dishR, 0f, cy + dishR,
+                        pal.keyBottom, pal.keyTop,
+                        Shader.TileMode.CLAMP
+                    )
+                    canvas.drawCircle(cx, cy, dishR, paint)
+                    paint.shader = null
+                }
+
+                strokePaint.strokeWidth = 0.9f * d
                 strokePaint.color = pal.border
                 canvas.drawCircle(cx, cy, r - 0.5f * d, strokePaint)
             } else {
-                // Inset concave face gradient (inverted top-to-bottom)
+                // Concave inset pressed state
                 paint.shader = LinearGradient(
                     0f, 0f, w, h,
-                    pal.surfaceBottom, pal.surfaceTop,
+                    pal.keyBottom, pal.keyTop,
                     Shader.TileMode.CLAMP
                 )
                 canvas.drawCircle(cx, cy, r, paint)
                 paint.shader = null
 
-                // Inner top-left dark bevel arc & bottom-right highlight arc
                 val insetStroke = 2.4f * d
                 strokePaint.strokeWidth = insetStroke
                 rect.set(insetStroke / 2f, insetStroke / 2f, w - insetStroke / 2f, h - insetStroke / 2f)
 
-                strokePaint.color = (pal.insetDark and 0x00FFFFFF) or (0xAA shl 24)
+                strokePaint.color = (pal.insetDark and 0x00FFFFFF) or (0xB0 shl 24)
                 canvas.drawArc(rect, 135f, 180f, false, strokePaint)
 
                 strokePaint.color = (pal.insetLight and 0x00FFFFFF) or (0x99 shl 24)
                 canvas.drawArc(rect, 315f, 180f, false, strokePaint)
 
                 strokePaint.strokeWidth = 1f * d
-                strokePaint.color = (pal.accent and 0x00FFFFFF) or (0x55 shl 24)
+                strokePaint.color = (pal.accent and 0x00FFFFFF) or (0x66 shl 24)
                 canvas.drawCircle(cx, cy, r - 0.5f * d, strokePaint)
             }
 
@@ -423,7 +526,6 @@ object AboutCreditsSection {
 
     /**
      * Centered wrapping FlowRow container using only standard Android ViewGroup.
-     * Ensures items stay centered on a single line or wrap symmetrically across narrow screens.
      */
     private class CenteredFlowLayout(
         context: Context,

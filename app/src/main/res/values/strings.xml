@@ -5,7 +5,7 @@
 
     <string name="about_header">About the developer</string>
     <string name="about_name">Sakibur Rahman</string>
-    <string name="about_subtitle">Teledruvw · Made with \uD83D\uDCA7 and Kotlin</string>
+    <string name="about_subtitle">Vellum · Made with \u2328\uFE0F, Kotlin and Rust</string>
     <string name="about_version_format">Version %1$s</string>
     <string name="about_link_error">Unable to open link</string>
 
@@ -16,7 +16,7 @@
     <string name="label_facebook">Facebook</string>
 
     <string name="cd_portfolio">Open Sakibur Rahman portfolio website</string>
-    <string name="cd_github">Open Sakibur Rahman GitHub profile</string>
+    <string name="cd_github">Open Sakibur Rahman GitHub repository</string>
     <string name="cd_linkedin">Open Sakibur Rahman LinkedIn profile</string>
     <string name="cd_instagram">Open Sakibur Rahman Instagram profile</string>
     <string name="cd_facebook">Open Sakibur Rahman Facebook profile</string>
