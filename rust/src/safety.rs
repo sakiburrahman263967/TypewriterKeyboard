@@ -65,8 +65,13 @@ fn count_long_digit_runs(s: &str) -> usize {
         if ch.is_ascii_digit() {
             run += 1;
         } else if ch == '-' {
-            // allow dash separator inside one card/phone number; a space
-            // ends the run so separate numbers count separately
+            // allow separator inside card/phone numbers
+        } else if ch == ' ' {
+            // a space ends a finished number but may separate groups of a card number
+            if run >= 10 {
+                count += 1;
+                run = 0;
+            }
         } else {
             if run >= 10 {
                 count += 1;
