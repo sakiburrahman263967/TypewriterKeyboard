@@ -19,15 +19,10 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
+      - uses: android-actions/setup-android@v3
 
       - name: Install NDK
-        run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;26.1.10909125"
+        run: sdkmanager "ndk;26.1.10909125"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -45,7 +40,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: typewriter-keyboard-apk
+          name: vellum-apk
           path: app/build/outputs/apk/debug/app-debug.apk
 
       - name: Attach APK to Release
