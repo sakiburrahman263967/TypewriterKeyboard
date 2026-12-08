@@ -20,16 +20,21 @@
 
 Vellum is an Android custom keyboard (IME) that brings back the feel of a real typewriter — round cream keycaps, red accent keys, a moving carriage bar, and the classic *clack* on every key press — plus a modern voice-writing engine that turns your speech into clean, corrected text.
 
-Built with **Kotlin + Rust**: the Rust core handles layouts, geometry, hit-testing and the voice pipeline, while Kotlin draws the keyboard and talks to Android.
+Built with **Kotlin + Rust**: the Rust core handles layouts, geometry, hit-testing, the voice pipeline and auto-correct, while Kotlin draws the keyboard and talks to Android.
 
 ## ✨ Features
 
 - 🔊 **Real typewriter sounds** — key press, space, delete and carriage-return clicks (SoundPool, `res/raw/*.wav`)
 - 🇧🇩 **Bangla Bijoy layout** — English US + Bangla Bijoy bundled; new languages can be added as JSON
-- 🎙️ **Voice writing (Gemini)** — speak and get clean text, with Banglish conversion and auto-correction
-- 🔤 **Banglish → Bangla** — type in Roman Bangla, get proper Bangla text
+- 🔤 **Banglish keyboard** — type Roman letters, get Bangla while you type (Avro-style phonetic engine + ~300-word dictionary), up to 4 candidates above the keys; it remembers which spelling you pick
+- ✍️ **Auto-correct in English, Bangla & Banglish** — spacing, capitals, typos, commas and the closing `।` / `.` / `?`; runs softly after a typing pause and fully before Enter / Send; Backspace right after a correction restores what you typed; skipped in password / email / URL / number fields
+- 🎙️ **Voice writing (Gemini)** — speak and get clean text, with Banglish conversion and auto-correction; the phone recognizer returns 5 hypotheses and the Rust scorer picks the best one; silence wait adjustable (0.7–4 s); spoken punctuation (*comma, full stop, দাঁড়ি, কমা...*); stutter / duplicate removal; optional AI double-check of every sentence; hands-free dictation (long-press the mic)
+- 🧰 **Toolbar** — labelled buttons for Voice, Fix text, mode chip (Auto-fix / Clean / Polish / To English / To Bangla), Clipboard, Emoji, Edit and Keys; while recording: big red **Stop**, live level, live text and **Cancel**
 - 🔡 **Sub-labels on every key** — the shifted symbol sits tiny above each key
-- 🌙 **Auto dark theme** — switches to a black theme in Android dark mode
+- ⌨️ **Keyboard your way** — key height 70–140%, one-handed mode (left / right), number row on/off, typewriter bar on/off, key preview, long-press accents & punctuation, space-bar cursor swipe, 6000-word English suggestions, double-space full stop, smart punctuation, auto capitals
+- 😀 **Emoji panel, clipboard history & edit panel** — cursor, select, copy / cut / paste, UPPER / lower / Title, convert to Bangla / Roman, delete word, clear all
+- 🌐 **Online layouts** — install more languages from Settings (Hindi, Arabic, Spanish, French, German, Russian)
+- 🌙 **Light / dark / system theme** — auto black theme in Android dark mode
 - 🎞️ **Carriage-bar animation** — the paper slot dips on every key press, the coil scrolls as you type, and snaps back on Enter
 - 🛡️ **Safety filter** — blocks bulk personal-data dumps before they are ever typed
 
@@ -53,7 +58,7 @@ Built with **Kotlin + Rust**: the Rust core handles layouts, geometry, hit-testi
 
 | Part | File |
 |---|---|
-| Rust core (layout, geometry, hit-test, shift / layer / language, voice engine) | `rust/src/engine.rs`, `rust/src/voice_writer.rs` |
+| Rust core (layout, geometry, hit-test, shift / layer / language, voice engine, auto-correct) | `rust/src/engine.rs`, `rust/src/voice_writer.rs`, `rust/src/autocorrect.rs`, `rust/src/phonetic.rs`, `rust/src/romanize.rs` |
 | JNI bridge | `rust/src/bridge.rs` |
 | IME service (InputConnection) | `app/src/main/kotlin/com/example/twkb/TypewriterIME.kt` |
 | Drawing + carriage animation + touch | `.../KeyboardView.kt` |
