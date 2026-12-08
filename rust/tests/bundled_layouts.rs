@@ -60,3 +60,26 @@ fn every_key_is_hit_testable() {
         assert_eq!(e.hit_test(x + w / 2.0, y + h / 2.0), i as i32);
     }
 }
+
+#[test]
+fn banglish_layout_is_phonetic_with_hints_and_number_row_can_hide() {
+    let mut e = Engine::new();
+    load(&mut e, "01_en_us.json");
+    load(&mut e, "02_bn_bijoy.json");
+    assert_eq!(load(&mut e, "03_banglish.json"), 2);
+    e.set_layout(2);
+    assert!(e.layout_is_phonetic());
+    assert_eq!(e.layout_id(), "bn_banglish");
+    e.resize(1080.0, 800.0, 100.0, 20.0);
+    let labels = e.labels();
+    let k = labels.iter().position(|l| l == "k").unwrap();
+    assert_eq!(e.sub_labels()[k], "ক");
+    let with_row = labels.len();
+    assert!(labels.iter().any(|l| l == "1"));
+    e.set_show_number_row(false);
+    let labels = e.labels();
+    assert!(labels.len() < with_row);
+    assert!(!labels.iter().any(|l| l == "1"));
+    e.set_show_number_row(true);
+    assert_eq!(e.labels().len(), with_row);
+}

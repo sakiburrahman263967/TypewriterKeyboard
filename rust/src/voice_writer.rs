@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-use crate::banglish::{clean_and_convert, convert_banglish_to_bengali};
+use crate::autocorrect::{polish, PolishOpts};
+use crate::banglish::{clean_text, convert_banglish_to_bengali, CleanOpts};
+use crate::romanize::{fold_nukta, romanize};
 use crate::commands::{check_command, CommandCheckResult, VoiceCommand};
 use crate::gemini::GeminiPipelineResponse;
 use crate::lang_detect::{detect_language, DetectedLanguage, LanguageDetectResult};
@@ -89,6 +91,56 @@ pub struct VoiceSettings {
     pub custom_vocabulary: Vec<String>,
     #[serde(default)]
     pub gemini_api_key: String,
+    /// "system" = Android SpeechRecognizer, "cloud" = record audio and transcribe with Gemini.
+    #[serde(default = "default_stt")]
+    pub stt_engine: String,
+    #[serde(default = "default_text_model")]
+    pub gemini_model: String,
+    #[serde(default = "default_transcribe_model")]
+    pub transcribe_model: String,
+    /// Let Gemini double-check every dictated sentence (when an API key is set).
+    #[serde(default = "default_true")]
+    pub cloud_fix: bool,
+    #[serde(default = "default_true")]
+    pub soft_fillers: bool,
+    #[serde(default = "default_true")]
+    pub spoken_punctuation: bool,
+    #[serde(default = "default_true")]
+    pub auto_punctuation: bool,
+    #[serde(default = "default_true")]
+    pub auto_commas: bool,
+    #[serde(default = "default_true")]
+    pub auto_capitalize: bool,
+    #[serde(default = "default_true")]
+    pub fix_typos: bool,
+    #[serde(default = "default_true")]
+    pub bangla_digits: bool,
+    #[serde(default = "default_true")]
+    pub voice_commands: bool,
+    #[serde(default = "default_true")]
+    pub safety_filter: bool,
+    /// Convert typed Roman Banglish to Bangla when auto-correcting a typed line.
+    #[serde(default)]
+    pub convert_typed_banglish: bool,
+    #[serde(default = "default_silence")]
+    pub silence_ms: u32,
+    #[serde(default)]
+    pub continuous_dictation: bool,
+    #[serde(default)]
+    pub prefer_offline: bool,
+}
+
+fn default_stt() -> String {
+    "system".into()
+}
+fn default_text_model() -> String {
+    "gemini-3.5-flash-lite".into()
+}
+fn default_transcribe_model() -> String {
+    "gemini-3.5-transcribe".into()
+}
+fn default_silence() -> u32 {
+    1400
 }
 
 fn default_relationship() -> RelationshipType {
@@ -125,6 +177,23 @@ impl Default for VoiceSettings {
             background_auto_listen: true,
             custom_vocabulary: default_vocab(),
             gemini_api_key: String::new(),
+            stt_engine: default_stt(),
+            gemini_model: default_text_model(),
+            transcribe_model: default_transcribe_model(),
+            cloud_fix: true,
+            soft_fillers: true,
+            spoken_punctuation: true,
+            auto_punctuation: true,
+            auto_commas: true,
+            auto_capitalize: true,
+            fix_typos: true,
+            bangla_digits: true,
+            voice_commands: true,
+            safety_filter: true,
+            convert_typed_banglish: false,
+            silence_ms: default_silence(),
+            continuous_dictation: false,
+            prefer_offline: false,
         }
     }
 }
@@ -195,6 +264,40 @@ impl VoiceWriter {
         serde_json::to_string(&self.settings).unwrap_or_else(|_| "{}".into())
     }
 
+    pub fn polish_opts(&self) -> PolishOpts {
+        PolishOpts {
+            punctuation: self.settings.auto_punctuation,
+            commas: self.settings.auto_commas,
+            capitalize: self.settings.auto_capitalize,
+            typos: self.settings.fix_typos,
+            bangla_digits: self.settings.bangla_digits,
+        }
+    }
+
+    /// Auto-correct a line the user typed (any language): spacing, capitals, typos, commas,
+    /// dari / full stop / question mark. Optionally converts Roman Banglish to Bangla.
+    pub fn correct_typed_line(&self, line: &str, finalize: bool) -> String {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return String::new();
+        }
+        let mut text = trimmed.to_string();
+        if self.settings.convert_typed_banglish {
+            let lang = detect_language(&text).primary;
+            if lang == DetectedLanguage::Banglish {
+                text = convert_banglish_to_bengali(&text, &self.settings.custom_vocabulary);
+            }
+        }
+        // while the user may still be typing (soft pass) never add closing punctuation
+        let mut opts = self.polish_opts();
+        if !finalize {
+            opts.punctuation = false;
+        }
+        let polished = polish(&text, &opts);
+        let (guarded, _) = apply_vocab_guard(&polished, &self.settings.custom_vocabulary);
+        guarded
+    }
+
     pub fn record_typed_char(&mut self, ch: &str) {
         self.composing_buffer.push_str(ch);
     }
@@ -238,7 +341,11 @@ impl VoiceWriter {
         let trimmed = transcript.trim();
 
         // 1. Safety Check (Prompt 9)
-        let safety = check_safety(trimmed);
+        let safety = if self.settings.safety_filter {
+            check_safety(trimmed)
+        } else {
+            SafetyCheckResult { allowed: true, category: SafetyCategory::None, reason: String::new() }
+        };
         if !safety.allowed {
             let res = PipelineResult {
                 blocked: true,
@@ -267,7 +374,11 @@ impl VoiceWriter {
 
         // 2. Language Detect (Prompt 4) & Command Check (Prompt 5)
         let language_detect = detect_language(trimmed);
-        let command_check = check_command(trimmed);
+        let command_check = if self.settings.voice_commands {
+            check_command(trimmed)
+        } else {
+            CommandCheckResult { is_command: false, command: None, confidence: 0.0, remainder_text: String::new() }
+        };
 
         let mut action = RouterAction::Clean;
         let mut command = None;
@@ -279,6 +390,8 @@ impl VoiceWriter {
                     VoiceCommand::Send
                     | VoiceCommand::Clear
                     | VoiceCommand::DeleteLast
+                    | VoiceCommand::NewLine
+                    | VoiceCommand::Undo
                     | VoiceCommand::Cancel => RouterAction::Command,
                     VoiceCommand::Refine => RouterAction::Refine,
                     VoiceCommand::TranslateEn | VoiceCommand::TranslateBn => RouterAction::Translate,
@@ -309,6 +422,8 @@ impl VoiceWriter {
             Some(VoiceCommand::Clear)
                 | Some(VoiceCommand::DeleteLast)
                 | Some(VoiceCommand::Cancel)
+                | Some(VoiceCommand::NewLine)
+                | Some(VoiceCommand::Undo)
                 | Some(VoiceCommand::Send)
         ) && command_check.remainder_text.is_empty()
         {
@@ -317,6 +432,8 @@ impl VoiceWriter {
                 VoiceCommand::Clear => "CMD:CLEAR".to_string(),
                 VoiceCommand::DeleteLast => "CMD:DELETE_LAST".to_string(),
                 VoiceCommand::Cancel => "CMD:CANCEL".to_string(),
+                VoiceCommand::NewLine => "CMD:NEWLINE".to_string(),
+                VoiceCommand::Undo => "CMD:UNDO".to_string(),
                 _ => unreachable!(),
             };
             let res = PipelineResult {
@@ -347,14 +464,31 @@ impl VoiceWriter {
         };
 
         // 3. Post-Processor Cleanup & Banglish -> Bengali (Prompt 1 & 3)
+        // The user's language mode decides what happens; Auto detects per utterance.
         let keep_roman = self.settings.language_mode == LanguageMode::Banglish;
-        let sub_lang = detect_language(text_to_process).primary;
-        let cleaned_text = clean_and_convert(
+        let sub_lang = match self.settings.language_mode {
+            LanguageMode::English => DetectedLanguage::En,
+            LanguageMode::Bangla => DetectedLanguage::Bn,
+            LanguageMode::Banglish => DetectedLanguage::Banglish,
+            LanguageMode::Auto => detect_language(text_to_process).primary,
+        };
+        let clean_opts = CleanOpts {
+            soft_fillers: self.settings.soft_fillers,
+            spoken_punct: self.settings.spoken_punctuation,
+            dedupe: true,
+        };
+        let mut cleaned = clean_text(
             text_to_process,
             sub_lang,
             keep_roman,
             &self.settings.custom_vocabulary,
+            &clean_opts,
         );
+        // Banglish mode: the recognizer may still return Bangla script -> write it in Roman.
+        if keep_roman && cleaned.chars().any(|c| ('\u{0980}'..='\u{09FF}').contains(&c)) {
+            cleaned = romanize(&cleaned);
+        }
+        let cleaned_text = polish(&cleaned, &self.polish_opts());
 
         let mut working = cleaned_text.clone();
 
@@ -378,6 +512,10 @@ impl VoiceWriter {
             || (action == RouterAction::Translate && self.settings.target_language == TargetLanguage::Bn)
         {
             working = convert_banglish_to_bengali(&working, &self.settings.custom_vocabulary);
+        }
+
+        if !self.settings.bangla_digits {
+            working = to_ascii_digits(&fold_nukta(&working));
         }
 
         // 7. Vocab Guard (Prompt 7)
@@ -463,6 +601,8 @@ impl VoiceWriter {
             "refine" => Some(VoiceCommand::Refine),
             "translate_en" => Some(VoiceCommand::TranslateEn),
             "translate_bn" => Some(VoiceCommand::TranslateBn),
+            "new_line" | "newline" => Some(VoiceCommand::NewLine),
+            "undo" => Some(VoiceCommand::Undo),
             _ => None,
         });
 
@@ -481,6 +621,8 @@ impl VoiceWriter {
             Some(VoiceCommand::Clear) => "CMD:CLEAR".into(),
             Some(VoiceCommand::DeleteLast) => "CMD:DELETE_LAST".into(),
             Some(VoiceCommand::Cancel) => "CMD:CANCEL".into(),
+            Some(VoiceCommand::NewLine) => "CMD:NEWLINE".into(),
+            Some(VoiceCommand::Undo) => "CMD:UNDO".into(),
             Some(VoiceCommand::Send) if remainder.trim().is_empty() && guarded_text.trim().is_empty() => {
                 "CMD:SEND".into()
             }
@@ -533,6 +675,82 @@ impl VoiceWriter {
     }
 }
 
+pub fn to_ascii_digits(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '\u{09E6}'..='\u{09EF}' => char::from_u32('0' as u32 + (c as u32 - 0x09E6)).unwrap_or(c),
+            _ => c,
+        })
+        .collect()
+}
+
+/// Scores one speech-recognition hypothesis (higher is better). `confidence` is the recognizer's
+/// own score (0..1) or a negative number when unknown.
+pub fn score_candidate(text: &str, mode: LanguageMode, confidence: f32, vocab: &[String]) -> f32 {
+    let t = text.trim();
+    if t.is_empty() {
+        return -1.0;
+    }
+    let mut bn = 0usize;
+    let mut lat = 0usize;
+    for c in t.chars() {
+        if ('\u{0980}'..='\u{09FF}').contains(&c) {
+            bn += 1;
+        } else if c.is_ascii_alphabetic() {
+            lat += 1;
+        }
+    }
+    let letters = (bn + lat).max(1) as f32;
+    let (bn_r, lat_r) = (bn as f32 / letters, lat as f32 / letters);
+    let script = match mode {
+        LanguageMode::Bangla => bn_r * 0.25,
+        LanguageMode::English => lat_r * 0.25,
+        LanguageMode::Banglish => lat_r * 0.2,
+        LanguageMode::Auto => 0.12 + (bn_r.max(lat_r)) * 0.08,
+    };
+    let words: Vec<String> = t
+        .split(|c: char| !c.is_alphanumeric() && !('\u{0980}'..='\u{09FF}').contains(&c))
+        .filter(|w| !w.is_empty())
+        .map(|w| w.to_lowercase())
+        .collect();
+    let n = words.len().max(1) as f32;
+    let known = words
+        .iter()
+        .filter(|w| {
+            crate::lexicon::is_english_word(w)
+                || crate::lexicon::lookup_banglish(w).is_some()
+                || crate::lexicon::bangla_known_words().contains(w.as_str())
+                || vocab.iter().any(|v| v.to_lowercase() == **w)
+        })
+        .count() as f32;
+    let lex = (known / n) * 0.25;
+    let singles = words.iter().filter(|w| w.chars().count() == 1).count() as f32 / n;
+    let mut repeats = 0usize;
+    for pair in words.windows(2) {
+        if pair[0] == pair[1] {
+            repeats += 1;
+        }
+    }
+    let penalty = singles * 0.2 + (repeats as f32 / n) * 0.2;
+    let conf = if confidence >= 0.0 { confidence * 0.45 } else { 0.22 };
+    conf + script + lex - penalty + (t.chars().count() as f32 / 400.0).min(0.05)
+}
+
+/// Index of the best hypothesis.
+pub fn pick_best_candidate(cands: &[(String, f32)], mode: LanguageMode, vocab: &[String]) -> usize {
+    let mut best = 0usize;
+    let mut best_score = f32::MIN;
+    for (i, (text, conf)) in cands.iter().enumerate() {
+        // the recognizer's first hypothesis gets a small head start
+        let sc = score_candidate(text, mode, *conf, vocab) + if i == 0 { 0.03 } else { 0.0 };
+        if sc > best_score {
+            best_score = sc;
+            best = i;
+        }
+    }
+    best
+}
+
 fn apply_lightweight_context_fix(text: &str, recent_context: &[String]) -> String {
     let mut out = text.to_string();
     let ctx_joined = recent_context.join(" ").to_lowercase();
@@ -567,5 +785,48 @@ mod tests {
         assert_eq!(res.intent.command, Some(VoiceCommand::Send));
         assert!(res.ime_action.starts_with("CMD:SEND_TEXT:"));
         assert!(res.processed_text.contains("আমি আসব"));
+    }
+
+    #[test]
+    fn plain_sentence_is_not_swallowed_as_command() {
+        let mut vw = VoiceWriter::new();
+        let res = vw.process_local("send me the file tomorrow", "");
+        assert!(res.ime_action.starts_with("COMMIT:"), "{}", res.ime_action);
+        assert!(res.processed_text.starts_with("Send me the file tomorrow"));
+    }
+
+    #[test]
+    fn typed_lines_are_corrected_in_every_language() {
+        let vw = VoiceWriter::new();
+        assert_eq!(vw.correct_typed_line("i dont know what to do", true), "I don't know what to do.");
+        assert_eq!(vw.correct_typed_line("আপনি কেমন আছেন", true), "আপনি কেমন আছেন?");
+        assert_eq!(vw.correct_typed_line("আমি কাল যাব", true), "আমি কাল যাব।");
+        // soft pass (user may keep typing): no closing punctuation yet
+        assert_eq!(vw.correct_typed_line("i dont know", false), "I don't know");
+    }
+
+    #[test]
+    fn english_mode_never_converts() {
+        let mut vw = VoiceWriter::new();
+        vw.settings.language_mode = LanguageMode::English;
+        let res = vw.process_local("kal ami ashbo", "");
+        assert_eq!(res.processed_text, "Kal ami ashbo.");
+    }
+
+    #[test]
+    fn banglish_mode_romanizes_bangla_script() {
+        let mut vw = VoiceWriter::new();
+        vw.settings.language_mode = LanguageMode::Banglish;
+        let res = vw.process_local("আমি কাল অফিসে যাব", "");
+        assert!(res.processed_text.starts_with("Ami kal ofise"), "{}", res.processed_text);
+    }
+
+    #[test]
+    fn candidate_picker_prefers_matching_script_and_known_words() {
+        let c = vec![
+            ("আমি কাল অফিসে যাব".to_string(), 0.6),
+            ("a m i k a l".to_string(), 0.7),
+        ];
+        assert_eq!(pick_best_candidate(&c, LanguageMode::Bangla, &[]), 0);
     }
 }

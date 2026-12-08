@@ -10,6 +10,8 @@ pub enum VoiceCommand {
     Refine,
     TranslateEn,
     TranslateBn,
+    NewLine,
+    Undo,
 }
 
 impl VoiceCommand {
@@ -22,6 +24,8 @@ impl VoiceCommand {
             VoiceCommand::Refine => "refine",
             VoiceCommand::TranslateEn => "translate_en",
             VoiceCommand::TranslateBn => "translate_bn",
+            VoiceCommand::NewLine => "new_line",
+            VoiceCommand::Undo => "undo",
         }
     }
 }
@@ -40,6 +44,14 @@ struct CommandPattern {
 }
 
 const PATTERNS: &[CommandPattern] = &[
+    CommandPattern {
+        cmd: VoiceCommand::NewLine,
+        triggers: &["new line", "next line", "নতুন লাইন", "নিউ লাইন", "nutun line", "enter"],
+    },
+    CommandPattern {
+        cmd: VoiceCommand::Undo,
+        triggers: &["undo", "undo that", "আগের অবস্থায় যাও", "ফিরিয়ে নাও", "ফিরিয়ে দাও", "ager moto koro"],
+    },
     CommandPattern {
         cmd: VoiceCommand::TranslateEn,
         triggers: &[
@@ -101,7 +113,6 @@ const PATTERNS: &[CommandPattern] = &[
             "cancel koro",
             "cancel",
             "thamo",
-            "thak",
         ],
     },
     CommandPattern {
@@ -117,6 +128,17 @@ const PATTERNS: &[CommandPattern] = &[
         ],
     },
 ];
+
+/// Only explicit imperative phrases may carry dictated text after/before them. Plain words such as
+/// "send", "clear" or "cancel" must be the *whole* utterance, otherwise normal sentences like
+/// "send me the file" or "clear the cache" would trigger commands by accident.
+fn hybrid_allowed(cmd: VoiceCommand, trig: &str) -> bool {
+    match cmd {
+        VoiceCommand::Refine | VoiceCommand::TranslateEn | VoiceCommand::TranslateBn => trig.contains(' '),
+        VoiceCommand::Send => matches!(trig, "send koro" | "সেন্ড করো"),
+        _ => false,
+    }
+}
 
 /// Prompt 5: Detect standalone and hybrid voice commands (e.g., "send koro ami asbo").
 pub fn check_command(transcript: &str) -> CommandCheckResult {
@@ -150,6 +172,9 @@ pub fn check_command(transcript: &str) -> CommandCheckResult {
     // 2. Hybrid prefix match (e.g., "send koro ami asbo", "make it polite kal pathay dimu")
     for p in PATTERNS {
         for &trig in p.triggers {
+            if !hybrid_allowed(p.cmd, trig) {
+                continue;
+            }
             if let Some(rest) = strip_prefix_word(&lower, trimmed, trig) {
                 return CommandCheckResult {
                     is_command: true,
@@ -164,7 +189,7 @@ pub fn check_command(transcript: &str) -> CommandCheckResult {
     // 3. Hybrid suffix match (e.g., "ami asbo send koro")
     for p in PATTERNS {
         for &trig in p.triggers {
-            if trig.contains(' ') || trig.chars().count() >= 5 {
+            if hybrid_allowed(p.cmd, trig) {
                 if let Some(rest) = strip_suffix_word(&lower, trimmed, trig) {
                     return CommandCheckResult {
                         is_command: true,
@@ -246,6 +271,15 @@ mod tests {
         assert!(c.is_command);
         assert_eq!(c.command, Some(VoiceCommand::Send));
         assert_eq!(c.remainder_text, "ami asbo");
+    }
+
+    #[test]
+    fn plain_sentences_starting_with_command_words_are_text() {
+        for t in ["send me the file tomorrow", "clear the cache and restart", "cancel my order please", "thak, ami ashbo"] {
+            assert!(!check_command(t).is_command, "{t}");
+        }
+        assert!(check_command("send").is_command);
+        assert!(check_command("new line").is_command);
     }
 
     #[test]

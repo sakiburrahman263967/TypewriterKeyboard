@@ -376,3 +376,149 @@ pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeVoiceHistoryJson
     let json = serde_json::to_string(&eng(h).voice.history).unwrap_or_else(|_| "[]".into());
     to_jstring(env, json)
 }
+
+// --- Banglish / auto-correct / suggestions ---
+
+fn jstr(env: &mut JNIEnv, s: &JString) -> String {
+    env.get_string(s).map(Into::into).unwrap_or_default()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeLayoutId(
+    env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+) -> jstring {
+    to_jstring(env, eng(h).layout_id())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeLayoutIsPhonetic(
+    _env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+) -> jboolean {
+    if eng(h).layout_is_phonetic() {
+        1
+    } else {
+        0
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeLayoutsJson(
+    env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+) -> jstring {
+    to_jstring(env, eng(h).layouts_json())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeSetNumberRow(
+    _env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+    show: jboolean,
+) {
+    eng(h).set_show_number_row(show != 0);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeBanglishCandidates(
+    mut env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+    word: JString,
+) -> jstring {
+    let w = jstr(&mut env, &word);
+    to_jstring(env, eng(h).banglish_candidates_json(&w))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeEnglishSuggestions(
+    mut env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+    prefix: JString,
+    max: jint,
+) -> jstring {
+    let p = jstr(&mut env, &prefix);
+    to_jstring(env, eng(h).english_suggestions_json(&p, max.max(1) as usize))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeCorrectTypedLine(
+    mut env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+    line: JString,
+    finalize: jboolean,
+) -> jstring {
+    let l = jstr(&mut env, &line);
+    to_jstring(env, eng(h).correct_typed_line(&l, finalize != 0))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeCorrectWord(
+    mut env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+    word: JString,
+) -> jstring {
+    let w = jstr(&mut env, &word);
+    to_jstring(env, eng(h).correct_word(&w))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeAutoShift(
+    _env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+    on: jboolean,
+) {
+    eng(h).auto_shift(on != 0);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativePickBestCandidate(
+    mut env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+    json: JString,
+) -> jint {
+    let j = jstr(&mut env, &json);
+    eng(h).pick_best_candidate(&j)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeBuildGeminiTranscribeFallbackTask(
+    mut env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+    audioBase64: JString,
+    mimeType: JString,
+) -> jstring {
+    let a = jstr(&mut env, &audioBase64);
+    let m = jstr(&mut env, &mimeType);
+    to_jstring(env, eng(h).build_gemini_transcribe_fallback_task_json(&a, &m))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeRomanize(
+    mut env: JNIEnv,
+    _this: JObject,
+    text: JString,
+) -> jstring {
+    let t = jstr(&mut env, &text);
+    to_jstring(env, crate::romanize::romanize(&t))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeBaseRowCount(
+    _env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+) -> jint {
+    eng(h).base_row_count() as jint
+}

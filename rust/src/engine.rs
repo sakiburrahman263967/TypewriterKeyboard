@@ -1,6 +1,7 @@
 use crate::banglish::convert_banglish_to_bengali;
 use crate::gemini::{
-    build_pipeline_task, build_transcribe_task, parse_gemini_pipeline_response,
+    build_pipeline_task, build_transcribe_fallback_task, build_transcribe_task,
+    parse_gemini_pipeline_response,
 };
 use crate::voice_writer::{OutputMode, VoiceWriter};
 use serde::Deserialize;
@@ -64,6 +65,12 @@ pub struct KeyDef {
     /// Red accent key.
     #[serde(default)]
     pub accent: bool,
+    /// Small legend shown on the key (e.g. the Bangla sound of a Banglish key).
+    #[serde(default)]
+    pub hint: Option<String>,
+    /// Same, while shift is active.
+    #[serde(default)]
+    pub shift_hint: Option<String>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -72,6 +79,12 @@ pub struct Layout {
     pub name: String,
     #[serde(default)]
     pub short: String,
+    /// Roman letters are converted to Bangla while typing (Banglish / phonetic layout).
+    #[serde(default)]
+    pub phonetic: bool,
+    /// The first row of the base layer is a digit row that the user may hide.
+    #[serde(default)]
+    pub number_row: bool,
     pub layers: HashMap<String, Vec<Vec<KeyDef>>>,
 }
 
@@ -104,6 +117,7 @@ pub struct Engine {
     height: f32,
     top: f32,
     pad: f32,
+    show_number_row: bool,
     pub voice: VoiceWriter,
 }
 
@@ -129,6 +143,7 @@ impl Engine {
             height: 0.0,
             top: 0.0,
             pad: 0.0,
+            show_number_row: true,
             voice: VoiceWriter::new(),
         }
     }
@@ -165,6 +180,45 @@ impl Engine {
 
     pub fn current_index(&self) -> usize {
         self.cur
+    }
+
+    pub fn layout_id(&self) -> String {
+        self.layouts.get(self.cur).map(|l| l.id.clone()).unwrap_or_default()
+    }
+
+    pub fn layout_is_phonetic(&self) -> bool {
+        self.layouts.get(self.cur).map(|l| l.phonetic).unwrap_or(false)
+    }
+
+    /// JSON array of `{id,name,short,phonetic}` for every loaded layout.
+    pub fn layouts_json(&self) -> String {
+        let v: Vec<serde_json::Value> = self
+            .layouts
+            .iter()
+            .map(|l| serde_json::json!({"id": l.id, "name": l.name, "short": l.short, "phonetic": l.phonetic}))
+            .collect();
+        serde_json::to_string(&v).unwrap_or_else(|_| "[]".into())
+    }
+
+    /// Rows of the base layer as they are drawn (number row hidden when the user turned it off).
+    pub fn base_row_count(&self) -> usize {
+        let l = match self.layouts.get(self.cur) {
+            Some(l) => l,
+            None => return 5,
+        };
+        let n = l.layers.get("base").map(|r| r.len()).unwrap_or(5);
+        if l.number_row && !self.show_number_row && n > 1 {
+            n - 1
+        } else {
+            n.max(1)
+        }
+    }
+
+    pub fn set_show_number_row(&mut self, show: bool) {
+        if self.show_number_row != show {
+            self.show_number_row = show;
+            self.rebuild();
+        }
     }
 
     pub fn layout_name(&self) -> String {
@@ -209,11 +263,16 @@ impl Engine {
         }
         let rows: Vec<Vec<KeyDef>> = {
             let l = &self.layouts[self.cur];
-            l.layers
+            let mut rows = l
+                .layers
                 .get(&self.layer)
                 .or_else(|| l.layers.get("base"))
                 .cloned()
-                .unwrap_or_default()
+                .unwrap_or_default();
+            if l.number_row && !self.show_number_row && self.layer == "base" && rows.len() > 1 {
+                rows.remove(0);
+            }
+            rows
         };
         let n = rows.len().max(1) as f32;
         let area_h = (self.height - self.top - self.pad).max(1.0);
@@ -303,11 +362,18 @@ impl Engine {
         self.keys
             .iter()
             .map(|k| {
-                if k.kind == Kind::Char && !shifted {
-                    if let Some(s) = &k.shift {
-                        if *s != k.label.to_uppercase() {
-                            return s.clone();
-                        }
+                if k.kind != Kind::Char {
+                    return String::new();
+                }
+                if shifted {
+                    return k.shift_hint.clone().unwrap_or_default();
+                }
+                if let Some(h) = &k.hint {
+                    return h.clone();
+                }
+                if let Some(s) = &k.shift {
+                    if *s != k.label.to_uppercase() {
+                        return s.clone();
                     }
                 }
                 String::new()
@@ -315,7 +381,6 @@ impl Engine {
             .collect()
     }
 
-    /// kind code in the low byte, bit 8 set for accent keys.
     pub fn kinds(&self) -> Vec<i32> {
         self.keys
             .iter()
@@ -421,23 +486,19 @@ impl Engine {
         }
     }
 
+    /// Human readable label for the toolbar chip.
     pub fn voice_mode_label(&self) -> String {
-        let mode = match self.voice.settings.output_mode {
-            OutputMode::Auto => "AUTO",
-            OutputMode::Clean => "CLEAN",
-            OutputMode::Refine => "REFINE",
+        match self.voice.settings.output_mode {
+            OutputMode::Auto => "Auto-fix".to_string(),
+            OutputMode::Clean => "Clean".to_string(),
+            OutputMode::Refine => "Polish".to_string(),
             OutputMode::Translate => {
                 if self.voice.settings.target_language.as_str() == "bn" {
-                    "TR:BN"
+                    "To Bangla".to_string()
                 } else {
-                    "TR:EN"
+                    "To English".to_string()
                 }
             }
-        };
-        if self.voice.settings.auto_correct_before_send {
-            mode.to_string()
-        } else {
-            format!("{}·OFF", mode)
         }
     }
 
@@ -452,6 +513,7 @@ impl Engine {
             return String::new();
         }
         let task = build_pipeline_task(
+            &self.voice.settings.gemini_model,
             key,
             transcript,
             self.voice.settings.language_mode.as_str(),
@@ -497,6 +559,7 @@ impl Engine {
             return String::new();
         }
         let task = build_transcribe_task(
+            &self.voice.settings.transcribe_model,
             key,
             audio_base64,
             mime_type,
@@ -504,6 +567,94 @@ impl Engine {
             &self.voice.settings.custom_vocabulary,
         );
         serde_json::to_string(&task).unwrap_or_default()
+    }
+
+    pub fn build_gemini_transcribe_fallback_task_json(&self, audio_base64: &str, mime_type: &str) -> String {
+        let key = self.voice.settings.gemini_api_key.trim();
+        if key.is_empty() {
+            return String::new();
+        }
+        let task = build_transcribe_fallback_task(
+            &self.voice.settings.gemini_model,
+            key,
+            audio_base64,
+            mime_type,
+            self.voice.settings.language_mode.as_str(),
+            &self.voice.settings.custom_vocabulary,
+        );
+        serde_json::to_string(&task).unwrap_or_default()
+    }
+
+    /// Candidate spellings for a typed Roman word (Banglish layout). JSON array, best first.
+    pub fn banglish_candidates_json(&self, word: &str) -> String {
+        let mut c = crate::phonetic::candidates(word);
+        // user vocabulary wins: "tanbir" -> "Tanvir"
+        if let Some(v) = crate::vocab::fuzzy_vocab_token(word, &self.voice.settings.custom_vocabulary) {
+            c.retain(|x| *x != v);
+            c.insert(0, v);
+        }
+        serde_json::to_string(&c).unwrap_or_else(|_| "[]".into())
+    }
+
+    /// Best English completions for a prefix (frequency ordered). JSON array.
+    pub fn english_suggestions_json(&self, prefix: &str, max: usize) -> String {
+        let p = prefix.to_lowercase();
+        if p.is_empty() {
+            return "[]".into();
+        }
+        let mut out: Vec<&str> = Vec::new();
+        for w in crate::lexicon::english_ranked() {
+            if w.len() > p.len() && w.starts_with(&p) {
+                out.push(w);
+                if out.len() >= max {
+                    break;
+                }
+            }
+        }
+        serde_json::to_string(&out).unwrap_or_else(|_| "[]".into())
+    }
+
+    pub fn correct_typed_line(&self, line: &str, finalize: bool) -> String {
+        self.voice.correct_typed_line(line, finalize)
+    }
+
+    pub fn correct_word(&self, word: &str) -> String {
+        if !self.voice.settings.fix_typos {
+            return String::new();
+        }
+        crate::autocorrect::fix_word(word).unwrap_or_default()
+    }
+
+    /// Auto-capitalisation: `true` arms a one-shot shift, `false` releases it (never touches caps lock).
+    pub fn auto_shift(&mut self, on: bool) {
+        match (on, self.shift) {
+            (true, Shift::Off) => self.shift = Shift::Once,
+            (false, Shift::Once) => self.shift = Shift::Off,
+            _ => {}
+        }
+    }
+
+    /// Index of the best speech hypothesis from a JSON array of `{"t":..,"c":..}`.
+    pub fn pick_best_candidate(&self, json: &str) -> i32 {
+        #[derive(serde::Deserialize)]
+        struct C {
+            t: String,
+            #[serde(default = "neg")]
+            c: f32,
+        }
+        fn neg() -> f32 {
+            -1.0
+        }
+        let parsed: Vec<C> = serde_json::from_str(json).unwrap_or_default();
+        if parsed.is_empty() {
+            return 0;
+        }
+        let list: Vec<(String, f32)> = parsed.into_iter().map(|c| (c.t, c.c)).collect();
+        crate::voice_writer::pick_best_candidate(
+            &list,
+            self.voice.settings.language_mode,
+            &self.voice.settings.custom_vocabulary,
+        ) as i32
     }
 
     pub fn convert_banglish_to_bn(&self, text: &str) -> String {

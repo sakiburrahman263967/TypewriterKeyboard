@@ -1,3 +1,39 @@
+/// Returns the vocabulary spelling when `token` equals a single-word Latin vocab entry or is a
+/// close phonetic variant of it (tanbir ~ Tanvir). Used before Banglish conversion so names are
+/// not turned into Bangla letters.
+pub fn fuzzy_vocab_token(token: &str, vocab: &[String]) -> Option<String> {
+    let t = token.trim();
+    if t.is_empty() {
+        return None;
+    }
+    let key = |s: &str| -> String {
+        let mut k = s.to_lowercase().replace('v', "b").replace('w', "b").replace("ph", "f");
+        // collapse doubled letters
+        let mut out = String::new();
+        for c in k.drain(..) {
+            if out.chars().last() != Some(c) {
+                out.push(c);
+            }
+        }
+        out
+    };
+    let tk = key(t);
+    for term in vocab {
+        let term = term.trim();
+        if term.is_empty() || term.contains(' ') || !term.is_ascii() {
+            continue;
+        }
+        if t.eq_ignore_ascii_case(term) {
+            return Some(term.to_string());
+        }
+        let vk = key(term);
+        if vk == tk && t.len() >= 4 {
+            return Some(term.to_string());
+        }
+    }
+    None
+}
+
 /// Prompt 7: Custom Vocabulary Guard in Rust.
 /// Ensures proper nouns and custom terms retain exact spelling and capitalization.
 pub fn apply_vocab_guard(text: &str, vocab: &[String]) -> (String, Vec<String>) {

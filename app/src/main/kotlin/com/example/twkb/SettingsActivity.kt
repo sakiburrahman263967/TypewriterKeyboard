@@ -171,6 +171,39 @@ class SettingsActivity : Activity() {
         )
         root.addView(soundCard)
 
+        // --- Keyboard size, layout & feel ---
+        val kp = Prefs(this)
+        fun prefSwitch(card: LinearLayout, title: String, sub: String, initial: Boolean, set: (Boolean) -> Unit) {
+            card.addView(
+                NeumorphicTheme.neuSwitchRow(
+                    context = this, pal = palette, title = title, subtitle = sub, initialChecked = initial,
+                ) { on -> set(on) }
+            )
+        }
+        val sizeCard = NeumorphicTheme.raisedCard(this, palette)
+        sizeCard.addView(NeumorphicTheme.sectionHeader(this, palette, "Keyboard Size & Feel"))
+        val sizeLabel = NeumorphicTheme.fieldLabel(this, palette, "Key height: ${kp.keyHeightPct}%  (70% - 140%)")
+        sizeCard.addView(sizeLabel)
+        sizeCard.addView(
+            NeumorphicTheme.neuSeekBar(this, palette, ((kp.keyHeightPct - 70) * 100) / 70) { p ->
+                val pct = 70 + p * 70 / 100
+                kp.keyHeightPct = pct
+                sizeLabel.text = "Key height: $pct%  (70% - 140%)"
+            }
+        )
+        sizeCard.addView(NeumorphicTheme.fieldLabel(this, palette, "One-handed mode (off / left / right)"))
+        sizeCard.addView(NeumorphicTheme.neuSpinner(this, palette, listOf("off", "left", "right"), kp.oneHand) { kp.oneHand = it })
+        sizeCard.addView(NeumorphicTheme.fieldLabel(this, palette, "Theme (system / light / dark)"))
+        sizeCard.addView(NeumorphicTheme.neuSpinner(this, palette, listOf("system", "light", "dark"), kp.theme) { kp.theme = it })
+        prefSwitch(sizeCard, "Number Row", "Show 1-0 above the letters", kp.showNumberRow) { kp.showNumberRow = it }
+        prefSwitch(sizeCard, "Typewriter Bar", "Hide it to make the keyboard shorter", kp.showCarriage) { kp.showCarriage = it }
+        prefSwitch(sizeCard, "Key Preview", "Bubble above the key you press", kp.keyPreview) { kp.keyPreview = it }
+        prefSwitch(sizeCard, "Vibration", "Tiny buzz on every key", kp.haptic) { kp.haptic = it }
+        prefSwitch(sizeCard, "Long-press Extra Characters", "Hold a key for accents & punctuation", kp.longPressAlts) { kp.longPressAlts = it }
+        prefSwitch(sizeCard, "Space-bar Cursor Swipe", "Slide on the space bar to move the cursor", kp.spaceSwipeCursor) { kp.spaceSwipeCursor = it }
+        prefSwitch(sizeCard, "Word Suggestions", "Suggestions & Banglish candidates above the keys", kp.suggestions) { kp.suggestions = it }
+        root.addView(sizeCard)
+
         // --- Section 3: Voice & Auto-Correct (Rust Engine) ---
         val settingsObj = try {
             val raw = engine?.getVoiceSettingsJson() ?: prefs.getString("voice_settings", null) ?: "{}"
@@ -184,6 +217,33 @@ class SettingsActivity : Activity() {
             engine?.setVoiceSettingsJson(json)
             prefs.edit().putString("voice_settings", json).apply()
         }
+
+        // --- Typing & auto-correct (all languages) ---
+        fun voiceSwitch(card: LinearLayout, title: String, sub: String, key: String, def: Boolean) {
+            card.addView(
+                NeumorphicTheme.neuSwitchRow(
+                    context = this, pal = palette, title = title, subtitle = sub,
+                    initialChecked = settingsObj.optBoolean(key, def),
+                ) { on ->
+                    settingsObj.put(key, on)
+                    saveSettings()
+                }
+            )
+        }
+        val typeCard = NeumorphicTheme.raisedCard(this, palette)
+        typeCard.addView(NeumorphicTheme.sectionHeader(this, palette, "Typing & Auto-Correct (All Languages)"))
+        voiceSwitch(typeCard, "Auto Punctuation", "Adds dari (\u0964), full stop or question mark at the end", "auto_punctuation", true)
+        voiceSwitch(typeCard, "Auto Commas", "Hi, / \u09B9\u09CD\u09AF\u09BE\u0981, and before but / \u0995\u09BF\u09A8\u09CD\u09A4\u09C1", "auto_commas", true)
+        voiceSwitch(typeCard, "Auto Capital Letters", "Capital at the start of English sentences", "auto_capitalize", true)
+        voiceSwitch(typeCard, "Fix Typos", "teh \u2192 the, dont \u2192 don't ...", "fix_typos", true)
+        voiceSwitch(typeCard, "Bangla Digits in Bangla Text", "5 \u2192 \u09EB inside Bangla sentences", "bangla_digits", true)
+        voiceSwitch(typeCard, "Convert Typed Banglish", "Roman Bangla typed on the English keyboard becomes Bangla on send", "convert_typed_banglish", false)
+        prefSwitch(typeCard, "Auto-Correct While Typing", "Soft fix of the line after you pause", kp.autoCorrectOnPause) { kp.autoCorrectOnPause = it }
+        prefSwitch(typeCard, "Auto Capital on Keys", "Shift turns on by itself after . ? !", kp.autoCapitalize) { kp.autoCapitalize = it }
+        prefSwitch(typeCard, "Double Space = Full Stop", "Tap space twice to end the sentence", kp.doubleSpacePeriod) { kp.doubleSpacePeriod = it }
+        prefSwitch(typeCard, "Smart Punctuation", "Removes the space before , . ? !", kp.smartPunctuation) { kp.smartPunctuation = it }
+        prefSwitch(typeCard, "Live Word Fix", "Fixes a typo the moment you press space", kp.liveWordFix) { kp.liveWordFix = it }
+        root.addView(typeCard)
 
         val voiceCard = NeumorphicTheme.raisedCard(this, palette)
         voiceCard.addView(NeumorphicTheme.sectionHeader(this, palette, "Voice & Auto-Correct (Rust)"))
@@ -242,6 +302,26 @@ class SettingsActivity : Activity() {
         addNeuSpinner("Refinement Tone", "tone", listOf("polite", "formal", "friendly", "respectful"))
         addNeuSpinner("Recipient Relationship", "relationship", listOf("customer", "colleague", "boss", "friend", "family", "unknown"))
 
+        addNeuSpinner("Voice Engine (system = phone, cloud = Gemini)", "stt_engine", listOf("system", "cloud"))
+        voiceSwitch(voiceCard, "AI Double-Check (Gemini)", "Re-checks every dictated sentence when a key is set", "cloud_fix", true)
+        voiceSwitch(voiceCard, "Hands-free Dictation", "Keeps listening until you tap Stop", "continuous_dictation", false)
+        voiceSwitch(voiceCard, "Prefer Offline Recognition", "Use the phone's offline language pack when available", "prefer_offline", false)
+        voiceSwitch(voiceCard, "Spoken Punctuation", "Say comma, full stop, question mark, new line, \u09A6\u09BE\u0981\u09DC\u09BF", "spoken_punctuation", true)
+        voiceSwitch(voiceCard, "Remove Filler Words", "Drops mane, asole, basically, you know...", "soft_fillers", true)
+        voiceSwitch(voiceCard, "Voice Commands", "Say send, clear, delete last, new line, undo", "voice_commands", true)
+        voiceSwitch(voiceCard, "Safety Filter", "Blocks dictation of harmful or private data dumps", "safety_filter", true)
+        val silenceMs = settingsObj.optInt("silence_ms", 1400).coerceIn(700, 4000)
+        val silenceLabel = NeumorphicTheme.fieldLabel(this, palette, "Wait after you stop talking: ${silenceMs} ms")
+        voiceCard.addView(silenceLabel)
+        voiceCard.addView(
+            NeumorphicTheme.neuSeekBar(this, palette, ((silenceMs - 700) * 100) / 3300) { p ->
+                val ms = 700 + p * 3300 / 100
+                settingsObj.put("silence_ms", ms)
+                saveSettings()
+                silenceLabel.text = "Wait after you stop talking: $ms ms"
+            }
+        )
+
         voiceCard.addView(NeumorphicTheme.fieldLabel(this, palette, "Custom Vocabulary (comma-separated)"))
         val vocabArr = settingsObj.optJSONArray("custom_vocabulary") ?: JSONArray()
         val vocabJoined = (0 until vocabArr.length()).joinToString(", ") { i ->
@@ -261,6 +341,19 @@ class SettingsActivity : Activity() {
         }
         voiceCard.addView(NeumorphicTheme.neuInsetField(this, palette, apiKeyInput))
 
+        voiceCard.addView(NeumorphicTheme.fieldLabel(this, palette, "Gemini text model (fixes & refine)"))
+        val textModelInput = EditText(this).apply {
+            setText(settingsObj.optString("gemini_model", "gemini-3.5-flash-lite"))
+            hint = "gemini-3.5-flash-lite"
+        }
+        voiceCard.addView(NeumorphicTheme.neuInsetField(this, palette, textModelInput))
+        voiceCard.addView(NeumorphicTheme.fieldLabel(this, palette, "Gemini speech model (cloud voice)"))
+        val sttModelInput = EditText(this).apply {
+            setText(settingsObj.optString("transcribe_model", "gemini-3.5-transcribe"))
+            hint = "gemini-3.5-transcribe"
+        }
+        voiceCard.addView(NeumorphicTheme.neuInsetField(this, palette, sttModelInput))
+
         voiceCard.addView(NeumorphicTheme.neuButton(this, palette, "Save Vocabulary & API Key") {
             val terms = vocabInput.text.toString()
                 .split(",")
@@ -268,8 +361,23 @@ class SettingsActivity : Activity() {
                 .filter { it.isNotEmpty() }
             settingsObj.put("custom_vocabulary", JSONArray(terms))
             settingsObj.put("gemini_api_key", apiKeyInput.text.toString().trim())
+            settingsObj.put("gemini_model", textModelInput.text.toString().trim().ifEmpty { "gemini-3.5-flash-lite" })
+            settingsObj.put("transcribe_model", sttModelInput.text.toString().trim().ifEmpty { "gemini-3.5-transcribe" })
             saveSettings()
             Toast.makeText(this, "Saved to Rust engine", Toast.LENGTH_SHORT).show()
+        })
+        voiceCard.addView(NeumorphicTheme.neuButton(this, palette, "Test Gemini Connection") {
+            val eng = engine
+            val task = eng?.buildGeminiPipelineTask("hello") ?: ""
+            if (task.isEmpty()) {
+                Toast.makeText(this, "Save your Gemini API key first", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "Testing...", Toast.LENGTH_SHORT).show()
+                Thread {
+                    val msg = probeGemini(task)
+                    runOnUiThread { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+                }.start()
+            }
         })
         root.addView(voiceCard)
 
@@ -407,6 +515,36 @@ class SettingsActivity : Activity() {
             return
         }
         suggestKeyboardSetupIfNeeded()
+    }
+
+    /** POSTs a prepared Gemini task and returns a human-readable result (for the connection test). */
+    private fun probeGemini(taskJson: String): String {
+        return try {
+            val obj = JSONObject(taskJson)
+            val conn = (java.net.URL(obj.getString("url")).openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 8000
+                readTimeout = 15000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                val key = obj.optString("api_key", "")
+                if (key.isNotEmpty()) setRequestProperty("x-goog-api-key", key)
+            }
+            java.io.OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(obj.getString("body_json")) }
+            val code = conn.responseCode
+            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            conn.disconnect()
+            when {
+                code in 200..299 -> "Gemini connected (OK)"
+                code == 400 || code == 401 || code == 403 -> "Key rejected ($code). Check the API key."
+                code == 404 -> "Model not found (404). Check the model name."
+                code == 429 -> "Rate limit reached (429). Try again later."
+                else -> "Gemini error $code: " + body.take(120)
+            }
+        } catch (t: Throwable) {
+            "No connection: " + (t.message ?: t.javaClass.simpleName)
+        }
     }
 
     private fun isVellumEnabled(): Boolean {

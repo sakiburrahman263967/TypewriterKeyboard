@@ -18,24 +18,27 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
 /**
  * Retro typewriter keyboard look: raised white disc keys (side wall, soft shadow,
  * dished top, light grey capital legends with a tiny shifted symbol), a red key at
- * the start of the top row, a black ribbed coil in a slot on top that dips
- * with every key press, plus integrated Voice Mic & Auto-Correct Mode buttons
- * on the left and right flanks of the carriage housing.
+ * the start of the top row and (optionally) a black ribbed coil in a slot on top that
+ * dips with every key press.
+ *
+ * The voice / tools buttons now live in [ToolbarView]; this view is only the keys plus:
+ *  - adjustable key height, optional carriage, optional number row
+ *  - key preview bubble, long-press alternates, space-bar swipe to move the cursor
  */
 class KeyboardView(
     context: Context,
     private val engine: KbEngine,
     private val sounds: SoundEngine,
+    private val prefs: Prefs,
     private val onAction: (String) -> Unit,
-    private val onVoiceMicClick: () -> Unit = {},
-    private val onVoiceModeClick: () -> Unit = {},
-    private val onVoiceModeLongClick: () -> Unit = {},
 ) : View(context) {
 
     private class Pal(
@@ -82,7 +85,7 @@ class KeyboardView(
     private val d = resources.displayMetrics.density
     private fun dp(v: Float) = v * d
 
-    private val topInset = dp(60f)
+    private var topInset = dp(40f)
     private val pad = dp(3f)
 
     private var rects = FloatArray(0)
@@ -90,27 +93,22 @@ class KeyboardView(
     private var subs: Array<String> = emptyArray()
     private var kinds = IntArray(0)
     private var shiftState = 0
-    private val pressed = HashMap<Int, Int>() // pointerId -> key index
 
-    // --- Voice & Auto-Correct Carriage Controls ---
-    private val micRect = RectF()
-    private val modeRect = RectF()
-    private var micDown = false
-    private var modeDown = false
+    private class Touch(val idx: Int, val kind: Int, val downX: Float) {
+        var deferred = false
+        var swiping = false
+        var lastStepX = downX
+        var alts: List<String> = emptyList()
+        var popupShown = false
+        var altSel = -1
+        var longPress: Runnable? = null
+    }
+    private val touches = HashMap<Int, Touch>()
+
+    // --- voice status shown inside the carriage slot ---
     private var voiceRecording = false
     private var voiceLevel = 0f
     private var voiceStatusText = ""
-    private var voiceModeText = "AUTO"
-    private var modePointer = -1
-    private val modeLongPressRunnable = Runnable {
-        if (modeDown) {
-            modeDown = false
-            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            onVoiceModeLongClick()
-            syncVoiceMeta()
-            invalidate()
-        }
-    }
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -141,19 +139,30 @@ class KeyboardView(
     // --- delete auto-repeat ---
     private val handler = Handler(Looper.getMainLooper())
     private var repeatPointer = -1
+    private var repeatCount = 0
     private val repeatRunnable = object : Runnable {
         override fun run() {
             if (repeatPointer < 0) return
             onAction("DEL")
             sounds.play(KeyKind.DEL)
             kick()
-            handler.postDelayed(this, 55)
+            repeatCount++
+            handler.postDelayed(this, if (repeatCount > 8) 28L else 55L)
         }
     }
 
     init {
-        refreshTheme()
-        syncVoiceMeta()
+        applyPrefs()
+    }
+
+    /** Re-reads size / carriage / theme preferences. Call after the user changed a setting. */
+    fun applyPrefs() {
+        topInset = if (prefs.showCarriage) dp(40f) else dp(4f)
+        val night = KbTheme.isNight(context, prefs)
+        pal = if (night) darkPal else light
+        shaderCache.clear()
+        requestLayout()
+        invalidate()
     }
 
     fun setVoiceRecording(active: Boolean) {
@@ -172,28 +181,23 @@ class KeyboardView(
         invalidate()
     }
 
-    fun syncVoiceMeta() {
-        voiceModeText = engine.voiceModeLabel()
-        invalidate()
-    }
-
-    fun refreshTheme() {
-        val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
-            Configuration.UI_MODE_NIGHT_YES
-        pal = if (night) darkPal else light
-        shaderCache.clear()
-        syncVoiceMeta()
-        invalidate()
-    }
+    /** Kept for callers that only want a theme refresh. */
+    fun refreshTheme() = applyPrefs()
 
     override fun onConfigurationChanged(newConfig: Configuration?) {
         super.onConfigurationChanged(newConfig)
-        refreshTheme()
+        applyPrefs()
+    }
+
+    private fun tick() {
+        if (prefs.haptic) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
-        setMeasuredDimension(w, dp(296f).toInt())
+        val rows = engine.baseRowCount().coerceIn(3, 7)
+        val rowsH = rows * dp(47.2f) * prefs.keyHeightPct / 100f
+        setMeasuredDimension(w, (topInset + rowsH + pad).toInt())
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -202,8 +206,16 @@ class KeyboardView(
         syncAll()
     }
 
+    /** Called after the engine geometry changed (layout switch, number row toggled, size...). */
     fun reloadKeys() {
+        if (width > 0 && height > 0) engine.resize(width.toFloat(), height.toFloat(), topInset, pad)
         syncAll()
+        invalidate()
+    }
+
+    /** Light-weight refresh of key legends (shift state, auto-capitalisation). */
+    fun refreshLabels() {
+        syncLabels()
         invalidate()
     }
 
@@ -237,16 +249,17 @@ class KeyboardView(
     override fun onDraw(c: Canvas) {
         val p = pal
         c.drawColor(p.body)
-        drawTop(c, p)
+        if (prefs.showCarriage) drawTop(c, p)
 
         val n = kinds.size
         if (rects.size < n * 4 || labels.size < n) return
-        val pressedSet = pressed.values.toSet()
+        val pressedSet = touches.values.filter { !it.swiping }.map { it.idx }.toSet()
         for (i in 0 until n) {
             val kind = kinds[i] and 0xFF
             if (kind == KeyKind.GAP) continue
             drawKey(c, p, i, kind, i in pressedSet)
         }
+        drawOverlays(c, p)
     }
 
     private fun drawKey(c: Canvas, p: Pal, i: Int, kind: Int, down: Boolean) {
@@ -353,56 +366,102 @@ class KeyboardView(
         c.drawText(text, cx, cy - (fm.ascent + fm.descent) / 2f, textPaint)
     }
 
-    /** White housing on top with a black slot, ribbed coil, left Voice Mic key, and right Mode key. */
+    private fun keyCenterX(i: Int) = rects[i * 4] + rects[i * 4 + 2] / 2f
+
+    private fun drawBubble(c: Canvas, p: Pal, r: RectF, text: String, selected: Boolean, size: Float) {
+        fill.shader = null
+        fill.color = (p.shadow and 0x00FFFFFF) or (0x30 shl 24)
+        box.set(r.left, r.top + dp(2f), r.right, r.bottom + dp(3f))
+        c.drawRoundRect(box, dp(10f), dp(10f), fill)
+        fill.color = if (selected) p.accentBottom else p.housingTop
+        c.drawRoundRect(r, dp(10f), dp(10f), fill)
+        stroke.strokeWidth = dp(0.8f)
+        stroke.color = if (selected) p.accentSide else p.housingEdge
+        c.drawRoundRect(r, dp(10f), dp(10f), stroke)
+        drawLabel(c, text, r.centerX(), r.centerY(), r.width() - dp(6f), size, if (selected) p.accentText else p.text)
+    }
+
+    private fun drawOverlays(c: Canvas, p: Pal) {
+        val popupTouch = touches.values.firstOrNull { it.popupShown }
+        if (popupTouch != null) {
+            val i = popupTouch.idx
+            val alts = popupTouch.alts
+            val cell = max(dp(40f), rects[i * 4 + 2])
+            val total = cell * alts.size
+            val left = (keyCenterX(i) - total / 2f).coerceIn(pad, max(pad, width - pad - total))
+            val top = max(dp(2f), rects[i * 4 + 1] - dp(54f))
+            for ((k, a) in alts.withIndex()) {
+                box.set(left + cell * k + dp(1f), top, left + cell * (k + 1) - dp(1f), top + dp(46f))
+                drawBubble(c, p, box, a, k == popupTouch.altSel, dp(22f))
+            }
+            return
+        }
+        if (!prefs.keyPreview) return
+        for (t in touches.values) {
+            if (t.kind != KeyKind.CHAR || t.swiping) continue
+            val i = t.idx
+            if (i >= labels.size) continue
+            val txt = labels[i]
+            if (txt.isEmpty()) continue
+            val bw = max(dp(46f), rects[i * 4 + 2] * 1.25f)
+            val left = (keyCenterX(i) - bw / 2f).coerceIn(dp(1f), max(dp(1f), width - dp(1f) - bw))
+            val top = max(dp(1f), rects[i * 4 + 1] - dp(54f))
+            box.set(left, top, left + bw, top + dp(50f))
+            drawBubble(c, p, box, txt, false, dp(28f))
+        }
+    }
+
+    /** White housing on top with a black slot and the ribbed coil; shows voice status text. */
     private fun drawTop(c: Canvas, p: Pal) {
         val left = pad
         val right = width - pad
+        val hTop = dp(3f)
+        val hBot = topInset - dp(4f)
+        val rad = (hBot - hTop) / 2f
 
-        // housing shadow + body
         for (k in 3 downTo 1) {
             fill.color = (p.shadow and 0x00FFFFFF) or (0x12 shl 24)
-            box.set(left - dp(1f) * k, dp(4f), right + dp(1f) * k, dp(54f) + dp(1.6f) * k)
-            c.drawRoundRect(box, dp(18f), dp(18f), fill)
+            box.set(left - dp(1f) * k, hTop + dp(2f), right + dp(1f) * k, hBot + dp(2f) + dp(1.6f) * k)
+            c.drawRoundRect(box, rad + dp(2f), rad + dp(2f), fill)
         }
         fill.color = p.housingEdge
-        box.set(left, dp(4f), right, dp(54f))
-        c.drawRoundRect(box, dp(18f), dp(18f), fill)
-        fill.shader = LinearGradient(0f, dp(2f), 0f, dp(52f), p.housingTop, p.housingBottom, Shader.TileMode.CLAMP)
-        box.set(left, dp(2f), right, dp(52f))
-        c.drawRoundRect(box, dp(18f), dp(18f), fill)
+        box.set(left, hTop + dp(2f), right, hBot + dp(2f))
+        c.drawRoundRect(box, rad, rad, fill)
+        fill.shader = LinearGradient(0f, hTop, 0f, hBot, p.housingTop, p.housingBottom, Shader.TileMode.CLAMP)
+        box.set(left, hTop, right, hBot)
+        c.drawRoundRect(box, rad, rad, fill)
         fill.shader = null
 
         // slot + coil dip together
-        val dy = sin(strike * PI.toFloat()) * dp(5.5f)
-        val slotW = (right - left) * 0.56f
+        val dy = sin(strike * PI.toFloat()) * dp(3.5f)
+        val slotW = (right - left) * 0.78f
         val slotL = (width - slotW) / 2f
         val slotR = slotL + slotW
-        val slotT = dp(14f) + dy
-        val slotB = dp(38f) + dy
+        val slotT = hTop + dp(6f) + dy
+        val slotB = hBot - dp(6f) + dy
+        val slotR2 = (slotB - slotT) / 2f
 
         fill.color = p.slot
         box.set(slotL, slotT, slotR, slotB)
-        c.drawRoundRect(box, dp(12f), dp(12f), fill)
+        c.drawRoundRect(box, slotR2, slotR2, fill)
         stroke.color = p.slotRim
         stroke.strokeWidth = dp(1f)
-        c.drawRoundRect(box, dp(12f), dp(12f), stroke)
+        c.drawRoundRect(box, slotR2, slotR2, stroke)
 
         if (voiceRecording || voiceStatusText.isNotEmpty()) {
-            // Show live level bar or auto-correction status cleanly inside the dark carriage slot
             if (voiceRecording && voiceLevel > 0.02f) {
                 val barW = (slotW - dp(16f)) * voiceLevel
                 fill.color = (p.accentTop and 0x00FFFFFF) or (0x55 shl 24)
-                box.set(slotL + dp(8f), slotT + dp(3f), slotL + dp(8f) + barW, slotB - dp(3f))
-                c.drawRoundRect(box, dp(8f), dp(8f), fill)
+                box.set(slotL + dp(8f), slotT + dp(2f), slotL + dp(8f) + barW, slotB - dp(2f))
+                c.drawRoundRect(box, dp(6f), dp(6f), fill)
             }
             val label = if (voiceStatusText.isNotEmpty()) voiceStatusText else "Listening..."
             drawLabel(c, label, width / 2f, (slotT + slotB) / 2f, slotW - dp(16f), dp(11f), 0xFFF8FAFC.toInt())
         } else {
-            // ribbed coil in the middle ~70% of the slot
-            val cl = slotL + slotW * 0.15f
-            val cr = slotR - slotW * 0.15f
+            val cl = slotL + slotW * 0.12f
+            val cr = slotR - slotW * 0.12f
             clip.reset()
-            clip.addRoundRect(cl, slotT + dp(2f), cr, slotB - dp(2f), dp(6f), dp(6f), Path.Direction.CW)
+            clip.addRoundRect(cl, slotT + dp(2f), cr, slotB - dp(2f), dp(5f), dp(5f), Path.Direction.CW)
             c.save()
             c.clipPath(clip)
             fill.color = p.coilBase
@@ -416,89 +475,11 @@ class KeyboardView(
                 fill.shader = null
                 x += step
             }
-            // glossy band along the top of the coil
             fill.color = (p.coilShine and 0x00FFFFFF) or (0x40 shl 24)
-            box.set(cl, slotT + dp(2f), cr, slotT + dp(8f))
+            box.set(cl, slotT + dp(2f), cr, slotT + dp(6f))
             c.drawRect(box, fill)
             c.restore()
         }
-
-        // Left flank: Voice Mic button
-        val btnTop = dp(10f)
-        val btnBot = dp(44f)
-        val leftGap = slotL - left - dp(10f)
-        val micW = leftGap.coerceIn(dp(36f), dp(54f))
-        val micX = left + dp(8f)
-        micRect.set(micX, btnTop, micX + micW, btnBot)
-        drawCarriageButton(c, p, micRect, voiceRecording, micDown)
-        drawMicGlyph(
-            c,
-            micRect.centerX(),
-            micRect.centerY() + (if (micDown) dp(1.5f) else 0f),
-            if (voiceRecording) p.accentText else p.text
-        )
-
-        // Right flank: Mode / Auto-Correct button
-        val rightGap = right - slotR - dp(10f)
-        val modeW = rightGap.coerceIn(dp(44f), dp(64f))
-        val modeX = right - dp(8f) - modeW
-        modeRect.set(modeX, btnTop, modeX + modeW, btnBot)
-        drawCarriageButton(c, p, modeRect, false, modeDown)
-        drawLabel(
-            c,
-            voiceModeText,
-            modeRect.centerX(),
-            modeRect.centerY() + (if (modeDown) dp(1.5f) else 0f),
-            modeW - dp(8f),
-            dp(10f),
-            p.text
-        )
-    }
-
-    private fun drawCarriageButton(c: Canvas, p: Pal, r: RectF, accent: Boolean, down: Boolean) {
-        val rad = r.height() / 2f
-        val dy = if (down) dp(1.5f) else 0f
-
-        fill.shader = null
-        fill.color = if (accent) p.accentSide else p.capSide
-        box.set(r.left, r.top + dp(2.2f), r.right, r.bottom + dp(2.2f))
-        c.drawRoundRect(box, rad, rad, fill)
-
-        box.set(r.left, r.top + dy, r.right, r.bottom + dy)
-        fill.shader = LinearGradient(
-            0f,
-            box.top,
-            0f,
-            box.bottom,
-            if (accent) p.accentTop else p.capTop,
-            if (accent) p.accentBottom else p.capBottom,
-            Shader.TileMode.CLAMP
-        )
-        c.drawRoundRect(box, rad, rad, fill)
-        fill.shader = null
-
-        stroke.strokeWidth = dp(0.8f)
-        stroke.color = if (accent) p.accentSide else p.capEdge
-        c.drawRoundRect(box, rad, rad, stroke)
-    }
-
-    private fun drawMicGlyph(c: Canvas, cx: Float, cy: Float, color: Int) {
-        // Capsule
-        fill.shader = null
-        fill.color = color
-        val cw = dp(5.5f)
-        val ch = dp(9.5f)
-        box.set(cx - cw / 2f, cy - ch / 2f - dp(1.5f), cx + cw / 2f, cy + ch / 2f - dp(1.5f))
-        c.drawRoundRect(box, cw / 2f, cw / 2f, fill)
-
-        // Cradle arc + stem
-        stroke.color = color
-        stroke.strokeWidth = dp(1.4f)
-        val aw = dp(9.5f)
-        box.set(cx - aw / 2f, cy - dp(4f), cx + aw / 2f, cy + dp(4.5f))
-        c.drawArc(box, 0f, 180f, false, stroke)
-        c.drawLine(cx, cy + dp(4.5f), cx, cy + dp(7.5f), stroke)
-        c.drawLine(cx - dp(3f), cy + dp(7.5f), cx + dp(3f), cy + dp(7.5f), stroke)
     }
 
     // -------------------------------------------------------------- animation
@@ -535,12 +516,13 @@ class KeyboardView(
                 val i = e.actionIndex
                 down(e.getPointerId(i), e.getX(i), e.getY(i))
             }
+            MotionEvent.ACTION_MOVE -> {
+                for (i in 0 until e.pointerCount) move(e.getPointerId(i), e.getX(i), e.getY(i))
+            }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> up(e.getPointerId(e.actionIndex))
             MotionEvent.ACTION_CANCEL -> {
-                pressed.clear()
-                micDown = false
-                modeDown = false
-                handler.removeCallbacks(modeLongPressRunnable)
+                for (t in touches.values) t.longPress?.let { handler.removeCallbacks(it) }
+                touches.clear()
                 stopRepeat()
                 invalidate()
             }
@@ -548,37 +530,46 @@ class KeyboardView(
         return true
     }
 
-    private fun down(pointerId: Int, x: Float, y: Float) {
-        if (micRect.contains(x, y)) {
-            micDown = true
-            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-            sounds.play(KeyKind.LANG)
-            kick()
-            onVoiceMicClick()
-            invalidate()
-            return
-        }
-        if (modeRect.contains(x, y)) {
-            modeDown = true
-            modePointer = pointerId
-            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-            sounds.play(KeyKind.LAYER)
-            kick()
-            handler.postDelayed(modeLongPressRunnable, 450)
-            invalidate()
-            return
-        }
+    private fun numberRowHidden(): Boolean = !prefs.showNumberRow
 
+    private fun down(pointerId: Int, x: Float, y: Float) {
         val idx = engine.hitTest(x, y)
-        if (idx < 0 || idx >= kinds.size) return
+        if (idx < 0 || idx >= kinds.size || idx >= labels.size) return
         val kind = kinds[idx] and 0xFF
         if (kind == KeyKind.GAP) return
 
-        pressed[pointerId] = idx
-        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        val t = Touch(idx, kind, x)
+        touches[pointerId] = t
+        tick()
         sounds.play(kind) // sound first: lowest latency
         kick()
 
+        var defer = false
+        if (kind == KeyKind.CHAR && prefs.longPressAlts) {
+            val alts = Alts.forKey(labels[idx], engine.layoutId(), numberRowHidden())
+            if (alts.isNotEmpty()) {
+                t.alts = alts
+                defer = true
+                val r = Runnable {
+                    if (touches[pointerId] === t && !t.swiping) {
+                        t.popupShown = true
+                        t.altSel = -1
+                        if (prefs.haptic) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        invalidate()
+                    }
+                }
+                t.longPress = r
+                handler.postDelayed(r, 360)
+            }
+        } else if (kind == KeyKind.SPACE && prefs.spaceSwipeCursor) {
+            defer = true
+        }
+        t.deferred = defer
+        if (!defer) execPress(pointerId, idx, kind)
+        invalidate()
+    }
+
+    private fun execPress(pointerId: Int, idx: Int, kind: Int) {
         val action = engine.press(idx, SystemClock.uptimeMillis())
         when {
             action.startsWith("T:") || action == "SPACE" -> advanceCarriage()
@@ -589,27 +580,62 @@ class KeyboardView(
 
         if (kind == KeyKind.DEL) {
             repeatPointer = pointerId
+            repeatCount = 0
             handler.postDelayed(repeatRunnable, 380)
         }
-        invalidate()
+    }
+
+    private fun move(pointerId: Int, x: Float, y: Float) {
+        val t = touches[pointerId] ?: return
+        if (t.popupShown) {
+            val i = t.idx
+            val cell = max(dp(40f), rects[i * 4 + 2])
+            val total = cell * t.alts.size
+            val left = (keyCenterX(i) - total / 2f).coerceIn(pad, max(pad, width - pad - total))
+            val sel = ((x - left) / cell).toInt()
+            val newSel = if (sel in t.alts.indices) sel else -1
+            if (newSel != t.altSel) {
+                t.altSel = newSel
+                invalidate()
+            }
+            return
+        }
+        if (t.kind == KeyKind.SPACE && t.deferred) {
+            val step = dp(13f)
+            var dx = x - t.lastStepX
+            while (abs(dx) >= step) {
+                val dir = if (dx > 0) 1 else -1
+                t.swiping = true
+                t.lastStepX += dir * step
+                dx = x - t.lastStepX
+                onAction(if (dir > 0) "CURSOR:1" else "CURSOR:-1")
+                if (prefs.haptic) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            }
+            if (t.swiping) invalidate()
+            return
+        }
+        if (t.kind == KeyKind.CHAR && !t.popupShown && abs(x - t.downX) > dp(22f)) {
+            t.longPress?.let { handler.removeCallbacks(it) }
+        }
     }
 
     private fun up(pointerId: Int) {
-        if (micDown) {
-            micDown = false
-            invalidate()
-        }
-        if (pointerId == modePointer) {
-            handler.removeCallbacks(modeLongPressRunnable)
-            if (modeDown) {
-                modeDown = false
-                onVoiceModeClick()
-                syncVoiceMeta()
+        val t = touches.remove(pointerId)
+        if (t != null) {
+            t.longPress?.let { handler.removeCallbacks(it) }
+            if (t.popupShown) {
+                if (t.altSel in t.alts.indices) {
+                    onAction("T:" + t.alts[t.altSel])
+                    // a one-shot shift was not consumed by engine.press: release it
+                    if (shiftState == 1) {
+                        engine.autoShift(false)
+                        syncLabels()
+                    }
+                }
+            } else if (t.deferred && !t.swiping) {
+                execPress(pointerId, t.idx, t.kind)
             }
-            modePointer = -1
-            invalidate()
         }
-        pressed.remove(pointerId)
         if (pointerId == repeatPointer) stopRepeat()
         invalidate()
     }
@@ -621,7 +647,8 @@ class KeyboardView(
 
     override fun onDetachedFromWindow() {
         stopRepeat()
-        handler.removeCallbacks(modeLongPressRunnable)
+        for (t in touches.values) t.longPress?.let { handler.removeCallbacks(it) }
+        touches.clear()
         strikeAnim.cancel()
         returnAnim?.cancel()
         super.onDetachedFromWindow()

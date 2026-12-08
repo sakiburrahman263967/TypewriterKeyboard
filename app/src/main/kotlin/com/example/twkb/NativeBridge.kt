@@ -41,6 +41,21 @@ object NativeBridge {
     external fun nativeConvertBanglish(h: Long, text: String): String
     external fun nativePushContextMessage(h: Long, msg: String)
     external fun nativeVoiceHistoryJson(h: Long): String
+
+    // Banglish typing, auto-correct, suggestions
+    external fun nativeLayoutId(h: Long): String
+    external fun nativeLayoutIsPhonetic(h: Long): Boolean
+    external fun nativeLayoutsJson(h: Long): String
+    external fun nativeSetNumberRow(h: Long, show: Boolean)
+    external fun nativeBanglishCandidates(h: Long, word: String): String
+    external fun nativeEnglishSuggestions(h: Long, prefix: String, max: Int): String
+    external fun nativeCorrectTypedLine(h: Long, line: String, finalize: Boolean): String
+    external fun nativeCorrectWord(h: Long, word: String): String
+    external fun nativeAutoShift(h: Long, on: Boolean)
+    external fun nativePickBestCandidate(h: Long, json: String): Int
+    external fun nativeBuildGeminiTranscribeFallbackTask(h: Long, audioBase64: String, mimeType: String): String
+    external fun nativeRomanize(text: String): String
+    external fun nativeBaseRowCount(h: Long): Int
 }
 
 /** Kind codes shared with engine.rs `Kind::code()`. */
@@ -94,6 +109,35 @@ class KbEngine {
     fun convertBanglish(text: String): String = NativeBridge.nativeConvertBanglish(h, text)
     fun pushContextMessage(msg: String) = NativeBridge.nativePushContextMessage(h, msg)
     fun voiceHistoryJson(): String = NativeBridge.nativeVoiceHistoryJson(h)
+
+    // Banglish / auto-correct / suggestions
+    fun layoutId(): String = NativeBridge.nativeLayoutId(h)
+    fun layoutIsPhonetic(): Boolean = NativeBridge.nativeLayoutIsPhonetic(h)
+    fun layoutsJson(): String = NativeBridge.nativeLayoutsJson(h)
+    fun setNumberRow(show: Boolean) = NativeBridge.nativeSetNumberRow(h, show)
+    fun banglishCandidates(word: String): List<String> = jsonList(NativeBridge.nativeBanglishCandidates(h, word))
+    fun englishSuggestions(prefix: String, max: Int = 3): List<String> =
+        jsonList(NativeBridge.nativeEnglishSuggestions(h, prefix, max))
+    /** `finalize=false` is the soft pass used while typing: no closing punctuation is added yet. */
+    fun correctTypedLine(line: String, finalize: Boolean): String =
+        NativeBridge.nativeCorrectTypedLine(h, line, finalize)
+    /** Returns the corrected word, or an empty string when the word is fine. */
+    fun correctWord(word: String): String = NativeBridge.nativeCorrectWord(h, word)
+    fun autoShift(on: Boolean) = NativeBridge.nativeAutoShift(h, on)
+    fun pickBestCandidate(json: String): Int = NativeBridge.nativePickBestCandidate(h, json)
+    fun buildGeminiTranscribeFallbackTask(audioBase64: String, mimeType: String): String =
+        NativeBridge.nativeBuildGeminiTranscribeFallbackTask(h, audioBase64, mimeType)
+    fun romanize(text: String): String = NativeBridge.nativeRomanize(text)
+    fun baseRowCount(): Int = NativeBridge.nativeBaseRowCount(h)
+
+    private fun jsonList(json: String): List<String> {
+        return try {
+            val a = org.json.JSONArray(json)
+            (0 until a.length()).map { a.getString(it) }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
 
     fun destroy() {
         if (h != 0L) {

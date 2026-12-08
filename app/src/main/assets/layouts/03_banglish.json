@@ -1,0 +1,483 @@
+{
+ "id": "bn_banglish",
+ "name": "Banglish",
+ "short": "BL",
+ "phonetic": true,
+ "number_row": true,
+ "layers": {
+  "base": [
+   [
+    {
+     "label": "1",
+     "w": 1.0,
+     "shift": "!",
+     "hint": "১"
+    },
+    {
+     "label": "2",
+     "w": 1.0,
+     "shift": "@",
+     "hint": "২"
+    },
+    {
+     "label": "3",
+     "w": 1.0,
+     "shift": "#",
+     "hint": "৩"
+    },
+    {
+     "label": "4",
+     "w": 1.0,
+     "shift": "$",
+     "hint": "৪"
+    },
+    {
+     "label": "5",
+     "w": 1.0,
+     "shift": "%",
+     "hint": "৫"
+    },
+    {
+     "label": "6",
+     "w": 1.0,
+     "shift": "^",
+     "hint": "৬"
+    },
+    {
+     "label": "7",
+     "w": 1.0,
+     "shift": "&",
+     "hint": "৭"
+    },
+    {
+     "label": "8",
+     "w": 1.0,
+     "shift": "*",
+     "hint": "৮"
+    },
+    {
+     "label": "9",
+     "w": 1.0,
+     "shift": "(",
+     "hint": "৯"
+    },
+    {
+     "label": "0",
+     "w": 1.0,
+     "shift": ")",
+     "hint": "০"
+    }
+   ],
+   [
+    {
+     "label": "q",
+     "w": 1.0,
+     "hint": "ক",
+     "shift_hint": "ক"
+    },
+    {
+     "label": "w",
+     "w": 1.0,
+     "hint": "ও",
+     "shift_hint": "ও"
+    },
+    {
+     "label": "e",
+     "w": 1.0,
+     "hint": "এ",
+     "shift_hint": "এ"
+    },
+    {
+     "label": "r",
+     "w": 1.0,
+     "hint": "র",
+     "shift_hint": "ড়"
+    },
+    {
+     "label": "t",
+     "w": 1.0,
+     "hint": "ত",
+     "shift_hint": "ট"
+    },
+    {
+     "label": "y",
+     "w": 1.0,
+     "hint": "য়",
+     "shift_hint": "য়"
+    },
+    {
+     "label": "u",
+     "w": 1.0,
+     "hint": "উ",
+     "shift_hint": "ঊ"
+    },
+    {
+     "label": "i",
+     "w": 1.0,
+     "hint": "ই",
+     "shift_hint": "ঈ"
+    },
+    {
+     "label": "o",
+     "w": 1.0,
+     "hint": "অ",
+     "shift_hint": "ও"
+    },
+    {
+     "label": "p",
+     "w": 1.0,
+     "hint": "প",
+     "shift_hint": "প"
+    }
+   ],
+   [
+    {
+     "kind": "gap",
+     "w": 0.5
+    },
+    {
+     "label": "a",
+     "w": 1.0,
+     "hint": "আ",
+     "shift_hint": "আ"
+    },
+    {
+     "label": "s",
+     "w": 1.0,
+     "hint": "স",
+     "shift_hint": "শ"
+    },
+    {
+     "label": "d",
+     "w": 1.0,
+     "hint": "দ",
+     "shift_hint": "ড"
+    },
+    {
+     "label": "f",
+     "w": 1.0,
+     "hint": "ফ",
+     "shift_hint": "ফ"
+    },
+    {
+     "label": "g",
+     "w": 1.0,
+     "hint": "গ",
+     "shift_hint": "গ"
+    },
+    {
+     "label": "h",
+     "w": 1.0,
+     "hint": "হ",
+     "shift_hint": "হ"
+    },
+    {
+     "label": "j",
+     "w": 1.0,
+     "hint": "জ",
+     "shift_hint": "জ"
+    },
+    {
+     "label": "k",
+     "w": 1.0,
+     "hint": "ক",
+     "shift_hint": "ক"
+    },
+    {
+     "label": "l",
+     "w": 1.0,
+     "hint": "ল",
+     "shift_hint": "ল"
+    },
+    {
+     "kind": "gap",
+     "w": 0.5
+    }
+   ],
+   [
+    {
+     "kind": "shift",
+     "w": 1.5
+    },
+    {
+     "label": "z",
+     "w": 1.0,
+     "hint": "য",
+     "shift_hint": "য"
+    },
+    {
+     "label": "x",
+     "w": 1.0,
+     "hint": "ক্স",
+     "shift_hint": "ক্স"
+    },
+    {
+     "label": "c",
+     "w": 1.0,
+     "hint": "চ",
+     "shift_hint": "চ"
+    },
+    {
+     "label": "v",
+     "w": 1.0,
+     "hint": "ভ",
+     "shift_hint": "ভ"
+    },
+    {
+     "label": "b",
+     "w": 1.0,
+     "hint": "ব",
+     "shift_hint": "ব"
+    },
+    {
+     "label": "n",
+     "w": 1.0,
+     "hint": "ন",
+     "shift_hint": "ণ"
+    },
+    {
+     "label": "m",
+     "w": 1.0,
+     "hint": "ম",
+     "shift_hint": "ম"
+    },
+    {
+     "kind": "del",
+     "w": 1.5
+    }
+   ],
+   [
+    {
+     "kind": "layer",
+     "w": 1.3,
+     "label": "?123",
+     "target": "symbols"
+    },
+    {
+     "kind": "lang",
+     "w": 1.0,
+     "accent": true
+    },
+    {
+     "label": ",",
+     "w": 0.8
+    },
+    {
+     "kind": "space",
+     "w": 2.6
+    },
+    {
+     "label": "।",
+     "w": 0.8
+    },
+    {
+     "label": ".",
+     "w": 0.8
+    },
+    {
+     "kind": "enter",
+     "w": 1.8
+    }
+   ]
+  ],
+  "symbols": [
+   [
+    {
+     "label": "1",
+     "w": 1.0
+    },
+    {
+     "label": "2",
+     "w": 1.0
+    },
+    {
+     "label": "3",
+     "w": 1.0
+    },
+    {
+     "label": "4",
+     "w": 1.0
+    },
+    {
+     "label": "5",
+     "w": 1.0
+    },
+    {
+     "label": "6",
+     "w": 1.0
+    },
+    {
+     "label": "7",
+     "w": 1.0
+    },
+    {
+     "label": "8",
+     "w": 1.0
+    },
+    {
+     "label": "9",
+     "w": 1.0
+    },
+    {
+     "label": "0",
+     "w": 1.0
+    }
+   ],
+   [
+    {
+     "label": "@",
+     "w": 1.0
+    },
+    {
+     "label": "#",
+     "w": 1.0
+    },
+    {
+     "label": "$",
+     "w": 1.0
+    },
+    {
+     "label": "%",
+     "w": 1.0
+    },
+    {
+     "label": "&",
+     "w": 1.0
+    },
+    {
+     "label": "-",
+     "w": 1.0
+    },
+    {
+     "label": "+",
+     "w": 1.0
+    },
+    {
+     "label": "(",
+     "w": 1.0
+    },
+    {
+     "label": ")",
+     "w": 1.0
+    },
+    {
+     "label": "/",
+     "w": 1.0
+    }
+   ],
+   [
+    {
+     "kind": "gap",
+     "w": 0.5
+    },
+    {
+     "label": "*",
+     "w": 1.0
+    },
+    {
+     "label": "\"",
+     "w": 1.0
+    },
+    {
+     "label": "'",
+     "w": 1.0
+    },
+    {
+     "label": ":",
+     "w": 1.0
+    },
+    {
+     "label": ";",
+     "w": 1.0
+    },
+    {
+     "label": "!",
+     "w": 1.0
+    },
+    {
+     "label": "?",
+     "w": 1.0
+    },
+    {
+     "label": ",",
+     "w": 1.0
+    },
+    {
+     "label": ".",
+     "w": 1.0
+    },
+    {
+     "kind": "gap",
+     "w": 0.5
+    }
+   ],
+   [
+    {
+     "label": "৳",
+     "w": 1.0
+    },
+    {
+     "label": "।",
+     "w": 1.0
+    },
+    {
+     "label": "|",
+     "w": 1.0
+    },
+    {
+     "label": "^",
+     "w": 1.0
+    },
+    {
+     "label": "=",
+     "w": 1.0
+    },
+    {
+     "label": "{",
+     "w": 1.0
+    },
+    {
+     "label": "}",
+     "w": 1.0
+    },
+    {
+     "label": "[",
+     "w": 1.0
+    },
+    {
+     "kind": "del",
+     "w": 2.0
+    }
+   ],
+   [
+    {
+     "kind": "layer",
+     "w": 1.5,
+     "label": "ABC",
+     "target": "symbols"
+    },
+    {
+     "kind": "lang",
+     "w": 1.0,
+     "accent": true
+    },
+    {
+     "label": ",",
+     "w": 1.0
+    },
+    {
+     "kind": "space",
+     "w": 3.0
+    },
+    {
+     "label": ".",
+     "w": 1.0
+    },
+    {
+     "kind": "enter",
+     "w": 2.5
+    }
+   ]
+  ]
+ }
+}

@@ -120,7 +120,12 @@ pub fn detect_language(transcript: &str) -> LanguageDetectResult {
 
     let banglish_hits = words
         .iter()
-        .filter(|w| BANGLISH_MARKERS.contains(&w.as_str()))
+        .filter(|w| {
+            BANGLISH_MARKERS.contains(&w.as_str())
+                || (w.len() >= 3
+                    && crate::lexicon::lookup_banglish(w).is_some()
+                    && !crate::lexicon::is_english_word(w))
+        })
         .count();
 
     let hit_ratio = banglish_hits as f32 / words.len() as f32;

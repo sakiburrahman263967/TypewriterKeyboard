@@ -1,144 +1,140 @@
+use crate::autocorrect::{apply_spoken_punctuation, collapse_repeats, polish, PolishOpts};
 use crate::lang_detect::DetectedLanguage;
-use std::collections::HashMap;
+use crate::lexicon;
+use crate::phonetic;
+use crate::vocab::fuzzy_vocab_token;
 
-const FILLERS: &[&str] = &[
-    "umm", "uhh", "uh", "um", "ah", "ahh", "mane", "tahole", "asole", "basically", "actually",
-    "মানে", "আসলে", "মতলব", "তাহলে", "ইয়ে",
-];
+/// Disfluencies that are never real words.
+const HARD_FILLERS: &[&str] = &["umm", "ummm", "uhh", "uh", "um", "erm", "hmm", "hmmm", "ahh", "উম", "ইয়ে", "আঁ"];
+/// Words that are *usually* fillers in dictation ("mane" = "I mean"). Optional.
+const SOFT_FILLERS: &[&str] = &["mane", "asole", "basically", "actually", "মানে", "আসলে", "মতলব"];
 
-fn banglish_dict() -> HashMap<&'static str, &'static str> {
-    HashMap::from([
-        ("ami", "আমি"),
-        ("tumi", "তুমি"),
-        ("apni", "আপনি"),
-        ("amar", "আমার"),
-        ("tomar", "তোমার"),
-        ("apnar", "আপনার"),
-        ("bhai", "ভাই"),
-        ("bon", "বোন"),
-        ("sir", "স্যার"),
-        ("kemon", "কেমন"),
-        ("acho", "আছো"),
-        ("achen", "আছেন"),
-        ("bhalo", "ভালো"),
-        ("valo", "ভালো"),
-        ("onek", "অনেক"),
-        ("din", "দিন"),
-        ("por", "পর"),
-        ("kotha", "কথা"),
-        ("holo", "হলো"),
-        ("kal", "কাল"),
-        ("aj", "আজ"),
-        ("ajke", "আজকে"),
-        ("porhshu", "পরশু"),
-        ("porshu", "পরশু"),
-        ("bikal", "বিকাল"),
-        ("sokal", "সকাল"),
-        ("sokale", "সকালে"),
-        ("rat", "রাত"),
-        ("ekhon", "এখন"),
-        ("ektu", "একটু"),
-        ("ashbo", "আসব"),
-        ("asbo", "আসব"),
-        ("asbe", "আসবে"),
-        ("jabo", "যাবো"),
-        ("jabe", "যাবে"),
-        ("office", "অফিস"),
-        ("office e", "অফিসে"),
-        ("meeting", "মিটিং"),
-        ("parcel", "পার্সেল"),
-        ("phone", "ফোন"),
-        ("charge", "চার্জ"),
-        ("taka", "টাকা"),
-        ("report", "রিপোর্ট"),
-        ("number", "নম্বর"),
-        ("ache", "আছে"),
-        ("achhe", "আছে"),
-        ("nai", "নাই"),
-        ("na", "না"),
-        ("ha", "হ্যাঁ"),
-        ("haan", "হ্যাঁ"),
-        ("ji", "জি"),
-        ("kothay", "কোথায়"),
-        ("dekha", "দেখা"),
-        ("hobe", "হবে"),
-        ("hoyeche", "হয়েছে"),
-        ("pathay", "পাঠিয়ে"),
-        ("pathao", "পাঠাও"),
-        ("pathabo", "পাঠাব"),
-        ("dimu", "দিমু"),
-        ("dibo", "দিব"),
-        ("diye", "দিয়ে"),
-        ("dio", "দিও"),
-        ("de", "দে"),
-        ("korbo", "করব"),
-        ("koro", "করো"),
-        ("kore", "করে"),
-        ("korchi", "করছি"),
-        ("bolchi", "বলছি"),
-        ("bolo", "বলো"),
-        ("call", "কল"),
-        ("lagbe", "লাগবে"),
-        ("ekta", "একটা"),
-        ("ekti", "একটি"),
-        ("shift", "শিফট"),
-        ("tomorrow", "আগামীকাল"),
-        ("today", "আজ"),
-        ("ar", "আর"),
-        ("ebong", "এবং"),
-        ("je", "যে"),
-        ("ki", "কি"),
-        ("keno", "কেন"),
-        ("ta", "টা"),
-        ("te", "তে"),
-        ("er", "এর"),
-        ("ke", "কে"),
-        ("e", "এ"),
-        ("bhadro", "ভদ্র"),
-        ("doya", "দয়া"),
-        ("kore", "করে"),
-        ("oshustho", "অসুস্থ"),
-    ])
+#[derive(Debug, Clone, Copy)]
+pub struct CleanOpts {
+    pub soft_fillers: bool,
+    pub spoken_punct: bool,
+    pub dedupe: bool,
 }
 
-/// Prompt 1 + Prompt 3: Clean fillers/self-corrections and convert Banglish -> Bengali Unicode
-/// unless `keep_roman` is true (when user explicitly selected language_mode = "banglish").
+impl Default for CleanOpts {
+    fn default() -> Self {
+        Self { soft_fillers: true, spoken_punct: true, dedupe: true }
+    }
+}
+
+/// Legacy entry point: clean + convert + punctuation with default options.
 pub fn clean_and_convert(
     transcript: &str,
     detected: DetectedLanguage,
     keep_roman: bool,
     custom_vocab: &[String],
 ) -> String {
-    let resolved = resolve_self_corrections(transcript);
-    let cleaned_tokens = strip_fillers(&resolved);
-    let joined = normalize_spaces(&cleaned_tokens);
+    let cleaned = clean_text(transcript, detected, keep_roman, custom_vocab, &CleanOpts::default());
+    polish(&cleaned, &PolishOpts { bangla_digits: false, ..PolishOpts::default() })
+}
 
+/// Cleanup (spoken punctuation, self-corrections, fillers, stutters) and, for Banglish/Bangla,
+/// conversion to Bangla script (unless `keep_roman`). Does not add sentence punctuation.
+pub fn clean_text(
+    transcript: &str,
+    detected: DetectedLanguage,
+    keep_roman: bool,
+    custom_vocab: &[String],
+    opts: &CleanOpts,
+) -> String {
+    let mut s = transcript.trim().to_string();
+    if opts.spoken_punct {
+        s = apply_spoken_punctuation(&s);
+    }
+    let resolved = resolve_self_corrections(&s);
+    let tokens = strip_fillers(&resolved, opts.soft_fillers);
+    let mut joined = normalize_spaces(&tokens);
+    if opts.dedupe {
+        joined = collapse_repeats(&joined);
+    }
     if joined.is_empty() {
         return String::new();
     }
-
-    let should_convert_to_bn = match detected {
+    let convert = match detected {
         DetectedLanguage::Banglish => !keep_roman,
         DetectedLanguage::Bn => true,
         DetectedLanguage::En => false,
     };
-
-    if should_convert_to_bn {
-        let converted = convert_banglish_to_bengali(&joined, custom_vocab);
-        ensure_punctuation(&converted, true)
+    if convert {
+        convert_banglish_to_bengali(&joined, custom_vocab)
     } else {
-        let capitalized = capitalize_first(&joined);
-        ensure_punctuation(&capitalized, false)
+        joined
     }
 }
 
-/// Prompt 3: Dedicated Banglish -> Bengali Unicode converter.
-pub fn convert_banglish_to_bengali(input: &str, custom_vocab: &[String]) -> String {
-    let dict = banglish_dict();
-    let vocab_lowers: Vec<String> = custom_vocab.iter().map(|v| v.to_lowercase()).collect();
+fn is_bn(c: char) -> bool {
+    ('\u{0980}'..='\u{09FF}').contains(&c)
+}
 
+fn ends_with_consonant(s: &str) -> bool {
+    s.chars().last().map(|c| ('\u{0995}'..='\u{09B9}').contains(&c) || c == '\u{09DC}' || c == '\u{09DD}' || c == '\u{09DF}' || c == '\u{09CE}').unwrap_or(false)
+}
+
+fn looks_english(w: &str) -> bool {
+    if w.len() < 4 {
+        return false;
+    }
+    const SUF: &[&str] = &[
+        "ing", "tion", "sion", "ment", "ness", "able", "ible", "ful", "less", "ally", "ious", "ous",
+        "ity", "ize", "ise", "ence", "ance",
+    ];
+    const SUB: &[&str] = &["ck", "ght", "ough", "qu", "wh", "sch", "tch", "ew"];
+    SUF.iter().any(|s| w.ends_with(s)) || SUB.iter().any(|s| w.contains(s))
+}
+
+/// Suffix particles written as a separate word in chat Banglish ("office e", "parcel ta").
+fn clitic(next_lower: &str, stem: &str) -> Option<String> {
+    let cons = ends_with_consonant(stem);
+    Some(match next_lower {
+        "ta" => "টা".into(),
+        "ti" => "টি".into(),
+        "ke" => "কে".into(),
+        "gulo" => "গুলো".into(),
+        "guli" => "গুলি".into(),
+        "khana" => "খানা".into(),
+        "ra" => "রা".into(),
+        "der" => "দের".into(),
+        "e" => if cons { "ে".into() } else { return None },
+        "te" => if cons { "ে".into() } else { "তে".into() },
+        "er" => if cons { "ের".into() } else { "র".into() },
+        _ => return None,
+    })
+}
+
+/// Converts one lower-cased Roman core token. None = keep it as is.
+fn convert_word(core: &str) -> Option<String> {
+    if core.chars().any(is_bn) {
+        return None;
+    }
+    if let Some(b) = lexicon::lookup_banglish(core) {
+        return Some(b.to_string());
+    }
+    if let Some(b) = lexicon::lookup_loan(core) {
+        return Some(b.to_string());
+    }
+    if lexicon::is_english_word(core) || looks_english(core) {
+        return None;
+    }
+    if core.contains('\'') || core.chars().any(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    if !core.chars().all(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    Some(phonetic::transliterate_loose(core))
+}
+
+/// Prompt 3: Banglish -> Bengali Unicode converter (dictionary first, phonetic fallback).
+pub fn convert_banglish_to_bengali(input: &str, custom_vocab: &[String]) -> String {
     let raw_tokens: Vec<&str> = input.split_whitespace().collect();
     let mut out_tokens: Vec<String> = Vec::with_capacity(raw_tokens.len());
+    // true when the previous output token is a converted Bangla word that may take a clitic
+    let mut prev_stem_ok = false;
     let mut i = 0;
 
     while i < raw_tokens.len() {
@@ -146,76 +142,89 @@ pub fn convert_banglish_to_bengali(input: &str, custom_vocab: &[String]) -> Stri
         let (lead, core, trail) = split_punct(tok);
         let core_lower = core.to_lowercase();
 
-        // Preserve multi-word or single-word custom vocabulary untouched
-        if vocab_lowers.iter().any(|v| v == &core_lower || v.split_whitespace().any(|w| w == core_lower)) {
-            out_tokens.push(format!("{}{}{}", lead, core, trail));
+        if core.is_empty() {
+            out_tokens.push(tok.to_string());
+            prev_stem_ok = false;
             i += 1;
             continue;
         }
 
-        // Handle "5-tay" / "5 tay" -> "৫টায়"
-        if let Some(bn_time) = convert_time_token(&core_lower) {
-            out_tokens.push(format!("{}{}{}", lead, bn_time, trail));
-            i += 1;
-            continue;
-        }
-        if core_lower.chars().all(|c| c.is_ascii_digit())
-            && i + 1 < raw_tokens.len()
-            && raw_tokens[i + 1].trim_matches(|c: char| !c.is_alphanumeric()).eq_ignore_ascii_case("tay")
-        {
-            let (_, next_core, next_trail) = split_punct(raw_tokens[i + 1]);
-            let _ = next_core;
-            out_tokens.push(format!("{}{}টায়{}", lead, to_bengali_digits(core), next_trail));
-            i += 2;
-            continue;
-        }
-
-        // Handle clitics attached with spaces like "office e", "parcel ta", "taka ta"
-        if i + 1 < raw_tokens.len() {
-            let next_clean = raw_tokens[i + 1]
-                .trim_matches(|c: char| !c.is_alphanumeric())
-                .to_lowercase();
-            if let Some(bn_stem) = dict.get(core_lower.as_str()) {
-                if next_clean == "ta" {
-                    let (_, _, next_trail) = split_punct(raw_tokens[i + 1]);
-                    out_tokens.push(format!("{}{}টা{}", lead, bn_stem, next_trail));
-                    i += 2;
-                    continue;
-                }
-                if next_clean == "e" && !bn_stem.ends_with('এ') {
-                    let (_, _, next_trail) = split_punct(raw_tokens[i + 1]);
-                    out_tokens.push(format!("{}{}ে{}", lead, bn_stem, next_trail));
-                    i += 2;
-                    continue;
-                }
-                if next_clean == "te" {
-                    let (_, _, next_trail) = split_punct(raw_tokens[i + 1]);
-                    out_tokens.push(format!("{}{}তে{}", lead, bn_stem, next_trail));
-                    i += 2;
-                    continue;
-                }
-                if next_clean == "ke" {
-                    let (_, _, next_trail) = split_punct(raw_tokens[i + 1]);
-                    out_tokens.push(format!("{}{}কে{}", lead, bn_stem, next_trail));
-                    i += 2;
-                    continue;
+        // clitic that belongs to the previous word
+        if prev_stem_ok && lead.is_empty() {
+            if let Some(last) = out_tokens.last().cloned() {
+                if let Some(suffix) = clitic(&core_lower, &last) {
+                    // previous token must not already end with punctuation
+                    if last.chars().last().map(|c| is_bn(c) || c.is_ascii_digit()).unwrap_or(false) {
+                        let merged = format!("{}{}{}", last, suffix, trail);
+                        out_tokens.pop();
+                        out_tokens.push(merged);
+                        prev_stem_ok = trail.is_empty();
+                        i += 1;
+                        continue;
+                    }
                 }
             }
         }
 
-        if let Some(bn) = dict.get(core_lower.as_str()) {
-            out_tokens.push(format!("{}{}{}", lead, bn, trail));
-        } else if core.chars().all(|c| c.is_ascii_digit() || c == '-') && core.chars().any(|c| c.is_ascii_digit()) {
-            out_tokens.push(format!("{}{}{}", lead, to_bengali_digits(core), trail));
-        } else {
-            out_tokens.push(tok.to_string());
+        // custom vocabulary (exact or phonetic near-match) stays as typed in the vocabulary
+        if let Some(v) = fuzzy_vocab_token(core, custom_vocab) {
+            out_tokens.push(format!("{}{}{}", lead, v, trail));
+            prev_stem_ok = false;
+            i += 1;
+            continue;
         }
 
+        // "5-tay" -> "৫টায়"
+        if let Some(num) = core_lower.strip_suffix("-tay") {
+            if !num.is_empty() && num.chars().all(|c| c.is_ascii_digit()) {
+                out_tokens.push(format!("{}{}টায়{}", lead, to_bengali_digits(num), trail));
+                prev_stem_ok = false;
+                i += 1;
+                continue;
+            }
+        }
+        // "5 tay" / "5 ta"
+        if core_lower.chars().all(|c| c.is_ascii_digit()) && i + 1 < raw_tokens.len() {
+            let (_, nc, nt) = split_punct(raw_tokens[i + 1]);
+            let nl = nc.to_lowercase();
+            if nl == "tay" || nl == "ta" {
+                let suf = if nl == "tay" { "টায়" } else { "টা" };
+                out_tokens.push(format!("{}{}{}{}", lead, to_bengali_digits(core), suf, nt));
+                prev_stem_ok = false;
+                i += 2;
+                continue;
+            }
+        }
+
+        if core.chars().all(|c| c.is_ascii_digit() || c == '-') && core.chars().any(|c| c.is_ascii_digit()) {
+            out_tokens.push(format!("{}{}{}", lead, to_bengali_digits(core), trail));
+            prev_stem_ok = trail.is_empty();
+            i += 1;
+            continue;
+        }
+
+        // ALL-CAPS acronyms stay Latin
+        if core.len() >= 2 && core.chars().all(|c| c.is_ascii_uppercase()) {
+            out_tokens.push(tok.to_string());
+            prev_stem_ok = false;
+            i += 1;
+            continue;
+        }
+
+        match convert_word(&core_lower) {
+            Some(bn) => {
+                out_tokens.push(format!("{}{}{}", lead, bn, trail));
+                prev_stem_ok = trail.is_empty();
+            }
+            None => {
+                out_tokens.push(tok.to_string());
+                prev_stem_ok = core.chars().any(is_bn) && trail.is_empty();
+            }
+        }
         i += 1;
     }
 
     let joined = out_tokens.join(" ");
-    // Convert trailing ASCII '.' to Bangla dari '।'
     if let Some(stripped) = joined.strip_suffix('.') {
         format!("{}।", stripped)
     } else {
@@ -224,86 +233,70 @@ pub fn convert_banglish_to_bengali(input: &str, custom_vocab: &[String]) -> Stri
 }
 
 fn find_case_insensitive_ascii(haystack: &str, needle_lower: &str) -> Option<(usize, usize)> {
-    let needle_chars = needle_lower.chars().count();
-    for (idx, _) in haystack.char_indices() {
-        if haystack[idx..].to_lowercase().starts_with(needle_lower) {
-            let mut end = idx;
-            let mut taken = 0;
-            for (off, ch) in haystack[idx..].char_indices() {
-                if taken == needle_chars {
-                    end = idx + off;
-                    break;
-                }
-                taken += 1;
-                end = idx + off + ch.len_utf8();
-            }
-            if taken == needle_chars {
-                return Some((idx, end));
-            }
-        }
+    let hay_lower = haystack.to_lowercase();
+    // to_lowercase can change byte length only for exotic chars; fall back to None in that case
+    if hay_lower.len() != haystack.len() {
+        return None;
     }
-    None
+    hay_lower.find(needle_lower).map(|p| (p, p + needle_lower.len()))
 }
 
 fn resolve_self_corrections(input: &str) -> String {
     let mut s = input.to_string();
 
-    // Handle "no wait" / "wait no" self-corrections: drop immediate preceding phrase
-    for marker in ["no wait,", "no wait", "wait na na", "মানে না না"] {
+    // "no wait" / "wait no": drop the clause before the marker
+    for marker in ["no wait,", "no wait", "wait no,", "wait no", "wait na na", "মানে না না", "ভুল বলেছি", "bhul bolechi"] {
         if let Some((idx, end)) = find_case_insensitive_ascii(&s, marker) {
-            let after = s[end..].trim();
-            let before = s[..idx].trim();
-            // Keep prefix before the last comma if any, plus corrected clause
-            if let Some(comma) = before.rfind(',') {
-                s = format!("{} {}", before[..comma].trim(), after);
-            } else {
-                s = after.to_string();
-            }
+            let after = s[end..].trim().to_string();
+            let before = s[..idx].trim().to_string();
+            s = match before.rfind(',') {
+                Some(comma) => format!("{} {}", before[..comma].trim(), after),
+                None => after,
+            };
         }
     }
 
-    // Handle repeated "na na" self-correction (e.g. "kal na na porhshu" -> "porhshu")
+    // "kal na na porhshu" -> "porhshu": drop the word before a doubled "na"
     let tokens: Vec<&str> = s.split_whitespace().collect();
     let mut out: Vec<&str> = Vec::with_capacity(tokens.len());
     let mut i = 0;
     while i < tokens.len() {
-        if i + 1 < tokens.len()
-            && tokens[i].eq_ignore_ascii_case("na")
-            && tokens[i + 1].eq_ignore_ascii_case("na")
-        {
-            // Pop the immediately preceding spoken word being corrected
-            out.pop();
-            i += 2;
-            continue;
+        let t = tokens[i].trim_matches(|c: char| !c.is_alphanumeric() && !is_bn(c));
+        if i + 1 < tokens.len() {
+            let n = tokens[i + 1].trim_matches(|c: char| !c.is_alphanumeric() && !is_bn(c));
+            let is_na = |x: &str| x.eq_ignore_ascii_case("na") || x == "না";
+            if is_na(t) && is_na(n) {
+                out.pop();
+                i += 2;
+                continue;
+            }
         }
         out.push(tokens[i]);
         i += 1;
     }
-
     out.join(" ")
 }
 
-fn strip_fillers(input: &str) -> Vec<String> {
+fn strip_fillers(input: &str, soft: bool) -> Vec<String> {
     let mut out = Vec::new();
     let tokens: Vec<&str> = input.split_whitespace().collect();
     let mut i = 0;
     while i < tokens.len() {
         let lower = tokens[i]
-            .trim_matches(|c: char| !c.is_alphanumeric() && !('\u{0980}'..='\u{09FF}').contains(&c))
+            .trim_matches(|c: char| !c.is_alphanumeric() && !is_bn(c))
             .to_lowercase();
 
-        // Two-word filler "you know", "i mean"
         if i + 1 < tokens.len() {
-            let next_lower = tokens[i + 1]
-                .trim_matches(|c: char| !c.is_alphanumeric())
-                .to_lowercase();
+            let next_lower = tokens[i + 1].trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
             if (lower == "you" && next_lower == "know") || (lower == "i" && next_lower == "mean") {
-                i += 2;
-                continue;
+                if soft {
+                    i += 2;
+                    continue;
+                }
             }
         }
 
-        if FILLERS.contains(&lower.as_str()) {
+        if HARD_FILLERS.contains(&lower.as_str()) || (soft && SOFT_FILLERS.contains(&lower.as_str())) {
             i += 1;
             continue;
         }
@@ -318,79 +311,26 @@ fn normalize_spaces(tokens: &[String]) -> String {
 }
 
 fn split_punct(tok: &str) -> (&str, &str, &str) {
-    let start = tok
-        .find(|c: char| c.is_alphanumeric() || ('\u{0980}'..='\u{09FF}').contains(&c))
-        .unwrap_or(tok.len());
+    let is_core = |c: char| c.is_alphanumeric() || is_bn(c) || c == '\'';
+    let start = tok.find(is_core).unwrap_or(tok.len());
     let end = tok
-        .rfind(|c: char| c.is_alphanumeric() || ('\u{0980}'..='\u{09FF}').contains(&c))
+        .rfind(is_core)
         .map(|idx| idx + tok[idx..].chars().next().map(|c| c.len_utf8()).unwrap_or(0))
         .unwrap_or(start);
     if start >= end {
-        ("", tok, "")
+        ("", "", tok)
     } else {
         (&tok[..start], &tok[start..end], &tok[end..])
     }
 }
 
-fn convert_time_token(lower: &str) -> Option<String> {
-    if let Some(num) = lower.strip_suffix("-tay") {
-        if num.chars().all(|c| c.is_ascii_digit()) && !num.is_empty() {
-            return Some(format!("{}টায়", to_bengali_digits(num)));
-        }
-    }
-    None
-}
-
 pub fn to_bengali_digits(s: &str) -> String {
     s.chars()
         .map(|c| match c {
-            '0' => '০',
-            '1' => '১',
-            '2' => '২',
-            '3' => '৩',
-            '4' => '৪',
-            '5' => '৫',
-            '6' => '৬',
-            '7' => '৭',
-            '8' => '৮',
-            '9' => '৯',
+            '0'..='9' => char::from_u32('০' as u32 + (c as u32 - '0' as u32)).unwrap_or(c),
             _ => c,
         })
         .collect()
-}
-
-fn capitalize_first(s: &str) -> String {
-    let mut chars = s.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-        None => String::new(),
-    }
-}
-
-fn ensure_punctuation(s: &str, bangla: bool) -> String {
-    let trimmed = s.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    if trimmed.ends_with(['.', '!', '?', '।']) {
-        return trimmed.to_string();
-    }
-    let lower = trimmed.to_lowercase();
-    let is_question = lower.contains("kemon")
-        || lower.contains("kothay")
-        || lower.contains("কোথায়")
-        || lower.contains("কেমন")
-        || lower.starts_with("can ")
-        || lower.starts_with("could ")
-        || lower.starts_with("are ")
-        || lower.starts_with("is ");
-    if is_question {
-        format!("{}?", trimmed)
-    } else if bangla {
-        format!("{}।", trimmed)
-    } else {
-        format!("{}.", trimmed)
-    }
 }
 
 #[cfg(test)]
@@ -399,23 +339,35 @@ mod tests {
 
     #[test]
     fn resolves_self_correction_and_converts_banglish() {
-        let out = clean_and_convert(
-            "kal na na porhshu bikal 5-tay ashbo",
-            DetectedLanguage::Banglish,
-            false,
-            &[],
-        );
+        let out = clean_and_convert("kal na na porhshu bikal 5-tay ashbo", DetectedLanguage::Banglish, false, &[]);
         assert_eq!(out, "পরশু বিকাল ৫টায় আসব।");
     }
 
     #[test]
     fn cleans_english_fillers() {
-        let out = clean_and_convert(
-            "umm I was actually thinking we could meet tomorrow",
-            DetectedLanguage::En,
-            false,
-            &[],
-        );
+        let out = clean_and_convert("umm I was actually thinking we could meet tomorrow", DetectedLanguage::En, false, &[]);
         assert_eq!(out, "I was thinking we could meet tomorrow.");
+    }
+
+    #[test]
+    fn clitics_and_loanwords() {
+        let out = convert_banglish_to_bengali("ami kal office e jabo", &[]);
+        assert_eq!(out, "আমি কাল অফিসে যাব");
+        let out = convert_banglish_to_bengali("bhai parcel ta kal pathay dimu", &[]);
+        assert_eq!(out, "ভাই পার্সেলটা কাল পাঠিয়ে দিমু");
+    }
+
+    #[test]
+    fn english_words_stay_and_unknown_words_are_transliterated() {
+        let out = convert_banglish_to_bengali("bhai please send the file", &[]);
+        assert!(out.contains("please") && out.contains("send") && out.contains("file") || out.contains("ফাইল"));
+        let out = convert_banglish_to_bengali("amra rahim ke dekhbo", &[]);
+        assert_eq!(out, "আমরা রাহিমকে দেখব");
+    }
+
+    #[test]
+    fn tahole_is_not_a_filler() {
+        let out = clean_text("tahole ami jabo", DetectedLanguage::Banglish, false, &[], &CleanOpts::default());
+        assert!(out.contains("তাহলে"));
     }
 }
