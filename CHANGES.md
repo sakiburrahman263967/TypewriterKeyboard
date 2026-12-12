@@ -38,3 +38,25 @@ light / dark / system theme.
 
 ## Checks run
 Rust: 45 tests pass. Kotlin: compiles against Android API 33 stubs with 0 errors. Not run on a real device.
+
+---
+
+# Update 2
+
+- **Black strip under the keyboard:** the navigation-bar area now takes the keyboard colour (light and dark).
+- **English / Banglish mix-up (1): language key.** It used to show the *next* layout ("BL" while you were on
+  English). It now shows the layout you are on, and the space bar shows its full name
+  (English / বাংলা / Banglish). In Settings you can choose which languages the key cycles through
+  (e.g. only English + Banglish).
+- **English / Banglish mix-up (2): voice detection.** Short words such as `e, er, ar, na, rat, ache, sob`
+  made English sentences look like Banglish and turned them into Bangla letters. Detection now counts only
+  clearly Bangla words, treats particles as weak hints and real English words as English evidence.
+- **Wrong word not removed after auto-correct / suggestion:** stale "composing" events from some apps could
+  orphan a half-typed Banglish word, so the suggestion was added next to the wrong word. These events are
+  ignored now, and every replacement is one atomic edit (finish composing, delete, insert). Auto-correct also
+  never runs while you are dictating.
+- **Bangla voice:** Gemini is used for Bangla / Banglish dictation by default when a key is set
+  (switch: "Use Gemini for Bangla Voice"); auto mode lets the model switch Bangla/English per sentence;
+  Android 14+ phone recognizer switches languages too. New Bangla clean-up joins split suffixes
+  ("বই টা" -> "বইটা"), fixes spaces before "।" and a few common spelling variants.
+- Checks: Rust 49 tests pass; Kotlin compiles against Android API 33 stubs (0 errors). Not run on a device.

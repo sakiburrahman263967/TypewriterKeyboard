@@ -89,7 +89,11 @@ class VoiceController(
     private fun beginSession(existingDraft: String, preferredLocale: String) {
         val s = settings()
         val hasKey = s.optString("gemini_api_key", "").isNotBlank()
-        val wantsCloud = s.optString("stt_engine", "system") == "cloud" && hasKey
+        val lm = s.optString("language_mode", "auto")
+        val banglaSpoken = lm == "bangla" || lm == "banglish" || (lm == "auto" && preferredLocale.startsWith("bn"))
+        // Gemini hears Bangla (and Bangla + English mixing) far better than the phone recognizer
+        val banglaCloud = hasKey && banglaSpoken && s.optBoolean("bangla_cloud", true)
+        val wantsCloud = (s.optString("stt_engine", "system") == "cloud" && hasKey) || banglaCloud
         val sid = ++session
         when {
             wantsCloud -> startPcmCapture(sid, existingDraft, s)
@@ -259,7 +263,14 @@ class VoiceController(
                         max(600L, silenceMs - 300L),
                     )
                     putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 400L)
-                    if (auto && Build.VERSION.SDK_INT >= 33) {
+                    if (auto && Build.VERSION.SDK_INT >= 34) {
+                        // Android 14+: switch between Bangla and English while you talk
+                        putExtra("android.speech.extra.ENABLE_LANGUAGE_SWITCH", "balanced")
+                        putStringArrayListExtra(
+                            "android.speech.extra.LANGUAGE_SWITCH_ALLOWED_LANGUAGES",
+                            maxLocaleList,
+                        )
+                    } else if (auto && Build.VERSION.SDK_INT >= 33) {
                         // let the recognizer switch between Bangla and English by itself (Android 13+)
                         putExtra("android.speech.extra.ENABLE_LANGUAGE_DETECTION", true)
                         putStringArrayListExtra(

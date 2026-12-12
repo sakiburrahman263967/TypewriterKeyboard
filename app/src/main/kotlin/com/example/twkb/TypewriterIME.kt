@@ -54,6 +54,8 @@ class TypewriterIME : InputMethodService(), ToolbarView.Listener {
     private var fieldAllowsCorrect = true
     private var lastAutoCorrectedText = ""
     private var lastCorrectedFinal = false
+    private var lastComposed = ""
+    private var lastComposeAt = 0L
     private var undoOriginal: String? = null
     private var undoCorrected: String? = null
     private var undoAt = 0L
@@ -75,6 +77,7 @@ class TypewriterIME : InputMethodService(), ToolbarView.Listener {
         engine.setLayout(prefs.sp.getInt("layout", 0))
         syncVoiceSettingsFromPrefs()
         engine.setNumberRow(prefs.showNumberRow)
+        engine.setSkippedLayouts(prefs.skippedLayouts)
         sounds = SoundEngine(this)
 
         voice = VoiceController(
@@ -122,6 +125,7 @@ class TypewriterIME : InputMethodService(), ToolbarView.Listener {
         panelView = null
         applyOneHand()
         tb.setModeLabel(engine.voiceModeLabel())
+        applyWindowColors()
         return col
     }
 
@@ -130,6 +134,8 @@ class TypewriterIME : InputMethodService(), ToolbarView.Listener {
         syncVoiceSettingsFromPrefs()
         reloadNewCustomLayouts()
         engine.setNumberRow(prefs.showNumberRow)
+        engine.setSkippedLayouts(prefs.skippedLayouts)
+        applyWindowColors()
         fieldAllowsCorrect = computeFieldAllowsCorrect(info)
         roman.setLength(0)
         undoOriginal = null
@@ -160,9 +166,13 @@ class TypewriterIME : InputMethodService(), ToolbarView.Listener {
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         if (roman.isNotEmpty() && candidatesStart < 0) {
-            // the app dropped our composing text (cursor moved): forget the word
-            roman.setLength(0)
-            toolbar?.setSuggestions(emptyList())
+            // Events that arrive right after we set composing text can be stale (sent before the app
+            // processed it): ignore those, otherwise the half-typed word is orphaned and doubled.
+            if (SystemClock.uptimeMillis() - lastComposeAt > 600L) {
+                roman.setLength(0)
+                lastComposed = ""
+                toolbar?.setSuggestions(emptyList())
+            }
         } else if (roman.isEmpty()) {
             currentInputConnection?.let { refreshEnglishSuggestions(it) }
         }
@@ -246,6 +256,37 @@ class TypewriterIME : InputMethodService(), ToolbarView.Listener {
             InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
             InputType.TYPE_TEXT_VARIATION_URI -> false
             else -> true
+        }
+    }
+
+    /** Paints the system navigation bar area like the keyboard (no black strip under the keys). */
+    private fun applyWindowColors() {
+        try {
+            val w = window?.window ?: return
+            val night = KbTheme.isNight(this, prefs)
+            val body = KbTheme.colors(night).body
+            w.navigationBarColor = body
+            w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(body))
+            val decor = w.decorView
+            val flags = decor.systemUiVisibility
+            decor.systemUiVisibility = if (night) {
+                flags and View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
+            } else {
+                flags or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** Delete + insert as one edit, so a failed delete can never leave the wrong word behind. */
+    private fun replaceBeforeCursor(ic: InputConnection, deleteCount: Int, text: String) {
+        ic.beginBatchEdit()
+        try {
+            ic.finishComposingText()
+            if (deleteCount > 0) ic.deleteSurroundingText(deleteCount, 0)
+            ic.commitText(text, 1)
+        } finally {
+            ic.endBatchEdit()
         }
     }
 
@@ -357,8 +398,7 @@ class TypewriterIME : InputMethodService(), ToolbarView.Listener {
         if (before.length > word.length && before[before.length - word.length - 1].isLetterOrDigit()) return
         val fixed = engine.correctWord(word)
         if (fixed.isNotEmpty() && fixed != word) {
-            ic.deleteSurroundingText(word.length, 0)
-            ic.commitText(fixed, 1)
+            replaceBeforeCursor(ic, word.length, fixed)
         }
     }
 
@@ -382,8 +422,7 @@ class TypewriterIME : InputMethodService(), ToolbarView.Listener {
             val trimmed = b.trimEnd()
             if (trimmed.endsWith(corr)) {
                 val trail = b.length - trimmed.length
-                ic.deleteSurroundingText(corr.length + trail, 0)
-                ic.commitText(orig, 1)
+                replaceBeforeCursor(ic, corr.length + trail, orig)
                 undoOriginal = null
                 flash("Undo")
                 return
@@ -420,6 +459,8 @@ class TypewriterIME : InputMethodService(), ToolbarView.Listener {
         val word = roman.toString()
         val cands = candidateList(word)
         ic.setComposingText(cands[0], 1)
+        lastComposed = cands[0]
+        lastComposeAt = SystemClock.uptimeMillis()
         toolbar?.setSuggestions(cands.take(4))
     }
 
@@ -429,6 +470,7 @@ class TypewriterIME : InputMethodService(), ToolbarView.Listener {
         val word = roman.toString()
         val best = candidateList(word)[0]
         roman.setLength(0)
+        lastComposed = ""
         ic.commitText(if (withSpace) "$best " else best, 1)
         toolbar?.setSuggestions(emptyList())
     }
@@ -442,13 +484,13 @@ class TypewriterIME : InputMethodService(), ToolbarView.Listener {
             val first = candidateList(word)[0]
             if (text != first) prefs.learnBanglish(word.lowercase(), text)
             roman.setLength(0)
+            lastComposed = ""
             ic.commitText("$text ", 1)
             lastSpaceAt = SystemClock.uptimeMillis()
         } else {
             val before = ic.getTextBeforeCursor(40, 0)?.toString().orEmpty()
             val prefix = before.takeLastWhile { it.code < 128 && it.isLetter() }
-            if (prefix.isNotEmpty()) ic.deleteSurroundingText(prefix.length, 0)
-            ic.commitText("$text ", 1)
+            replaceBeforeCursor(ic, prefix.length, "$text ")
             lastSpaceAt = SystemClock.uptimeMillis()
         }
         toolbar?.setSuggestions(emptyList())
@@ -513,7 +555,7 @@ class TypewriterIME : InputMethodService(), ToolbarView.Listener {
      */
     private fun runAutoCorrect(finalize: Boolean): Boolean {
         val ic = currentInputConnection ?: return false
-        if (!fieldAllowsCorrect || roman.isNotEmpty()) return false
+        if (!fieldAllowsCorrect || roman.isNotEmpty() || voice.isRecording()) return false
         if (!ic.getSelectedText(0).isNullOrEmpty()) return false
         val after = ic.getTextAfterCursor(1, 0)?.toString().orEmpty()
         if (after.isNotEmpty() && after != "\n") return false
@@ -532,8 +574,7 @@ class TypewriterIME : InputMethodService(), ToolbarView.Listener {
             lastCorrectedFinal = finalize
             return false
         }
-        ic.deleteSurroundingText(line.length, 0)
-        ic.commitText(fixed + trailing, 1)
+        replaceBeforeCursor(ic, line.length, fixed + trailing)
         lastAutoCorrectedText = fixed
         lastCorrectedFinal = finalize
         undoOriginal = core
@@ -735,6 +776,7 @@ class TypewriterIME : InputMethodService(), ToolbarView.Listener {
                 prefs.theme = value
                 toolbar?.applyTheme()
                 root?.setBackgroundColor(colors().body)
+                applyWindowColors()
             }
             "language_mode" -> updateVoiceSetting("language_mode", value)
             "stt_engine" -> {
@@ -921,8 +963,7 @@ class TypewriterIME : InputMethodService(), ToolbarView.Listener {
         if (upgraded.isEmpty() || upgraded == originalCommitted) return
         val before = ic.getTextBeforeCursor(originalCommitted.length + 12, 0)?.toString().orEmpty()
         if (before.endsWith(originalCommitted)) {
-            ic.deleteSurroundingText(originalCommitted.length, 0)
-            ic.commitText(upgraded, 1)
+            replaceBeforeCursor(ic, originalCommitted.length, upgraded)
             lastAutoCorrectedText = upgraded
             lastVoiceInsert = upgraded
             flash("Refined")
@@ -1003,8 +1044,7 @@ class TypewriterIME : InputMethodService(), ToolbarView.Listener {
     private fun replaceCurrentLine(ic: InputConnection, before: String, replacement: String) {
         val lastNl = before.lastIndexOf('\n')
         val charsToDelete = if (lastNl >= 0) before.length - lastNl - 1 else before.length
-        if (charsToDelete > 0) ic.deleteSurroundingText(charsToDelete, 0)
-        ic.commitText(replacement, 1)
+        replaceBeforeCursor(ic, charsToDelete, replacement)
     }
 
     private fun commitWithSpacing(ic: InputConnection, text: String) {

@@ -57,6 +57,10 @@ class SettingsActivity : Activity() {
             prefs.getString("voice_settings", null)?.let {
                 if (it.isNotBlank()) eng.setVoiceSettingsJson(it)
             }
+            // layouts are needed to list the languages of the language key
+            assets.list("layouts")?.sorted()?.forEach { n ->
+                eng.addLayout(assets.open("layouts/$n").bufferedReader().use { it.readText() })
+            }
             engine = eng
         } catch (t: Throwable) {
             nativeError = t.message ?: t.javaClass.simpleName
@@ -195,6 +199,22 @@ class SettingsActivity : Activity() {
         sizeCard.addView(NeumorphicTheme.neuSpinner(this, palette, listOf("off", "left", "right"), kp.oneHand) { kp.oneHand = it })
         sizeCard.addView(NeumorphicTheme.fieldLabel(this, palette, "Theme (system / light / dark)"))
         sizeCard.addView(NeumorphicTheme.neuSpinner(this, palette, listOf("system", "light", "dark"), kp.theme) { kp.theme = it })
+        // which languages the language key cycles through
+        sizeCard.addView(NeumorphicTheme.fieldLabel(this, palette, "Languages on the language key"))
+        try {
+            val layouts = org.json.JSONArray(engine?.layoutsJson() ?: "[]")
+            for (i in 0 until layouts.length()) {
+                val lo = layouts.getJSONObject(i)
+                val id = lo.optString("id")
+                prefSwitch(sizeCard, lo.optString("name"), "Show in the language cycle", id !in kp.skippedLayouts) { on ->
+                    val cur = kp.skippedLayouts.toMutableSet()
+                    if (on) cur.remove(id) else cur.add(id)
+                    // keep at least one language enabled
+                    if (cur.size < layouts.length()) kp.skippedLayouts = cur
+                }
+            }
+        } catch (_: Throwable) {
+        }
         prefSwitch(sizeCard, "Number Row", "Show 1-0 above the letters", kp.showNumberRow) { kp.showNumberRow = it }
         prefSwitch(sizeCard, "Typewriter Bar", "Hide it to make the keyboard shorter", kp.showCarriage) { kp.showCarriage = it }
         prefSwitch(sizeCard, "Key Preview", "Bubble above the key you press", kp.keyPreview) { kp.keyPreview = it }
@@ -303,6 +323,7 @@ class SettingsActivity : Activity() {
         addNeuSpinner("Recipient Relationship", "relationship", listOf("customer", "colleague", "boss", "friend", "family", "unknown"))
 
         addNeuSpinner("Voice Engine (system = phone, cloud = Gemini)", "stt_engine", listOf("system", "cloud"))
+        voiceSwitch(voiceCard, "Use Gemini for Bangla Voice", "More accurate Bangla / Banglish dictation (needs the Gemini key)", "bangla_cloud", true)
         voiceSwitch(voiceCard, "AI Double-Check (Gemini)", "Re-checks every dictated sentence when a key is set", "cloud_fix", true)
         voiceSwitch(voiceCard, "Hands-free Dictation", "Keeps listening until you tap Stop", "continuous_dictation", false)
         voiceSwitch(voiceCard, "Prefer Offline Recognition", "Use the phone's offline language pack when available", "prefer_offline", false)

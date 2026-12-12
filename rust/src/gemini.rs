@@ -38,7 +38,8 @@ fn lang_codes(language_mode: &str) -> Vec<&'static str> {
         "bangla" => vec!["bn-BD"],
         "english" => vec!["en-US"],
         "banglish" => vec!["bn-BD", "en-US"],
-        _ => vec![],
+        // auto: let the model choose between Bangla and English per sentence (code-switching)
+        _ => vec!["bn-BD", "en-US"],
     }
 }
 

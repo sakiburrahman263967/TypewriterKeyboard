@@ -339,7 +339,10 @@ class KeyboardView(
             else -> p.text
         }
         when (kind) {
-            KeyKind.SPACE -> {}
+            KeyKind.SPACE -> {
+                val name = labels.getOrElse(i) { "" }
+                if (name.isNotEmpty()) drawLabel(c, name, 0f, 0f, kw * 0.5f, kh * 0.26f, p.subText)
+            }
             else -> {
                 var t = labels[i]
                 if (kind == KeyKind.CHAR && t.length == 1 && t[0] in 'a'..'z') t = t.uppercase()

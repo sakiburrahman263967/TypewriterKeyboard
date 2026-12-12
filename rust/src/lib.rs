@@ -4,6 +4,7 @@
 //! Tone Refiner, Custom Vocabulary Guard, and Auto-Correct Before Send).
 
 pub mod autocorrect;
+pub mod bangla_fix;
 pub mod banglish;
 pub mod bridge;
 pub mod commands;

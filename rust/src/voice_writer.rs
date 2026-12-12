@@ -101,6 +101,9 @@ pub struct VoiceSettings {
     /// Let Gemini double-check every dictated sentence (when an API key is set).
     #[serde(default = "default_true")]
     pub cloud_fix: bool,
+    /// Use Gemini speech-to-text for Bangla / Banglish dictation when a key is set (more accurate).
+    #[serde(default = "default_true")]
+    pub bangla_cloud: bool,
     #[serde(default = "default_true")]
     pub soft_fillers: bool,
     #[serde(default = "default_true")]
@@ -181,6 +184,7 @@ impl Default for VoiceSettings {
             gemini_model: default_text_model(),
             transcribe_model: default_transcribe_model(),
             cloud_fix: true,
+            bangla_cloud: true,
             soft_fillers: true,
             spoken_punctuation: true,
             auto_punctuation: true,
@@ -487,6 +491,9 @@ impl VoiceWriter {
         // Banglish mode: the recognizer may still return Bangla script -> write it in Roman.
         if keep_roman && cleaned.chars().any(|c| ('\u{0980}'..='\u{09FF}').contains(&c)) {
             cleaned = romanize(&cleaned);
+        }
+        if cleaned.chars().any(|c| ('\u{0980}'..='\u{09FF}').contains(&c)) {
+            cleaned = crate::bangla_fix::normalize_bangla(&cleaned);
         }
         let cleaned_text = polish(&cleaned, &self.polish_opts());
 

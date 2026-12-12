@@ -17,6 +17,11 @@ class Prefs(context: Context) {
         get() = sp.getInt("key_height_pct", 100).coerceIn(70, 140)
         set(v) = sp.edit().putInt("key_height_pct", v.coerceIn(70, 140)).apply()
 
+    /** Layout ids that the language key skips (comma separated). */
+    var skippedLayouts: Set<String>
+        get() = (sp.getString("skipped_layouts", "") ?: "").split(',').filter { it.isNotBlank() }.toSet()
+        set(v) = sp.edit().putString("skipped_layouts", v.joinToString(",")).apply()
+
     /** "off", "left" or "right": shrinks the keyboard towards one side for one-handed use. */
     var oneHand: String
         get() = sp.getString("one_hand", "off") ?: "off"

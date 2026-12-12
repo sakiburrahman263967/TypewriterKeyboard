@@ -47,6 +47,7 @@ object NativeBridge {
     external fun nativeLayoutIsPhonetic(h: Long): Boolean
     external fun nativeLayoutsJson(h: Long): String
     external fun nativeSetNumberRow(h: Long, show: Boolean)
+    external fun nativeSetSkippedLayouts(h: Long, idsJson: String)
     external fun nativeBanglishCandidates(h: Long, word: String): String
     external fun nativeEnglishSuggestions(h: Long, prefix: String, max: Int): String
     external fun nativeCorrectTypedLine(h: Long, line: String, finalize: Boolean): String
@@ -115,6 +116,11 @@ class KbEngine {
     fun layoutIsPhonetic(): Boolean = NativeBridge.nativeLayoutIsPhonetic(h)
     fun layoutsJson(): String = NativeBridge.nativeLayoutsJson(h)
     fun setNumberRow(show: Boolean) = NativeBridge.nativeSetNumberRow(h, show)
+    fun setSkippedLayouts(ids: Collection<String>) {
+        val arr = org.json.JSONArray()
+        ids.forEach { arr.put(it) }
+        NativeBridge.nativeSetSkippedLayouts(h, arr.toString())
+    }
     fun banglishCandidates(word: String): List<String> = jsonList(NativeBridge.nativeBanglishCandidates(h, word))
     fun englishSuggestions(prefix: String, max: Int = 3): List<String> =
         jsonList(NativeBridge.nativeEnglishSuggestions(h, prefix, max))

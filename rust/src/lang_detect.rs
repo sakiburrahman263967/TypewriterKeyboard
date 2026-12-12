@@ -118,24 +118,43 @@ pub fn detect_language(transcript: &str) -> LanguageDetectResult {
         };
     }
 
-    let banglish_hits = words
-        .iter()
-        .filter(|w| {
-            BANGLISH_MARKERS.contains(&w.as_str())
-                || (w.len() >= 3
-                    && crate::lexicon::lookup_banglish(w).is_some()
-                    && !crate::lexicon::is_english_word(w))
-        })
-        .count();
-
-    let hit_ratio = banglish_hits as f32 / words.len() as f32;
-
-    if banglish_hits >= 1 && hit_ratio >= 0.18 {
-        let conf = (0.76 + hit_ratio * 0.22).min(0.98);
+    // Evidence counting. Short / ambiguous tokens ("e", "er", "ar", "rat", "ache", "sob"...) are
+    // common English words or particles and must never decide the language on their own.
+    const PARTICLES: &[&str] = &[
+        "e", "er", "te", "ke", "ki", "je", "ar", "na", "o", "ta", "ti", "ok", "se", "ma", "ba", "ha", "ji",
+    ];
+    const BN_SUFFIXES: &[&str] = &[
+        "bo", "be", "ben", "chi", "cho", "chhe", "che", "lam", "yechi", "echhe", "tay", "gulo", "der", "shi", "khon",
+    ];
+    let mut strong = 0usize; // clearly Bangla in Roman letters
+    let mut weak = 0usize; // Bangla particles
+    let mut english = 0usize; // clearly English
+    let mut unknown_bn_like = 0usize; // unknown words that look Bangla
+    for w in &words {
+        let is_en = crate::lexicon::is_english_word(w);
+        let is_bn = crate::lexicon::lookup_banglish(w).is_some() || BANGLISH_MARKERS.contains(&w.as_str());
+        if PARTICLES.contains(&w.as_str()) {
+            weak += 1;
+        } else if is_bn && !is_en && w.len() >= 3 {
+            strong += 1;
+        } else if is_en && !is_bn && w.len() >= 2 {
+            english += 1;
+        } else if !is_en && !is_bn && w.len() >= 4 && w.chars().all(|c| c.is_ascii_alphabetic()) {
+            if BN_SUFFIXES.iter().any(|s| w.ends_with(s)) {
+                unknown_bn_like += 1;
+            }
+        }
+    }
+    let bn_score = strong as f32 + if strong > 0 { weak as f32 * 0.3 } else { 0.0 } + unknown_bn_like as f32 * 0.7;
+    let en_score = english as f32;
+    let is_banglish = (strong >= 1 && bn_score >= en_score * 0.6)
+        || (strong == 0 && unknown_bn_like >= 1 && bn_score > en_score);
+    if is_banglish {
+        let ratio = (strong + unknown_bn_like) as f32 / words.len() as f32;
         return LanguageDetectResult {
             primary: DetectedLanguage::Banglish,
-            confidence: conf,
-            mixed: words.len() > banglish_hits,
+            confidence: (0.76 + ratio * 0.22).min(0.98),
+            mixed: english > 0,
             dominant_script: DominantScript::Latin,
         };
     }
@@ -172,6 +191,31 @@ mod tests {
         let r = detect_language("bhai parcel ta kal pathay dimu");
         assert_eq!(r.primary, DetectedLanguage::Banglish);
         assert!(r.confidence >= 0.75);
+    }
+
+    #[test]
+    fn short_words_do_not_turn_english_into_banglish() {
+        for t in [
+            "the rat ran away from the ache",
+            "I will send the file e-mail later",
+            "she started to sob at the end",
+            "please call me when you are free",
+            "what is the age of the building",
+        ] {
+            assert_eq!(detect_language(t).primary, DetectedLanguage::En, "{t}");
+        }
+    }
+
+    #[test]
+    fn banglish_with_english_words_stays_banglish() {
+        for t in [
+            "bhai please send the file ami kal jabo",
+            "ami office e jabo na",
+            "tomake dhonnobad bhai",
+            "kemon acho tumi",
+        ] {
+            assert_eq!(detect_language(t).primary, DetectedLanguage::Banglish, "{t}");
+        }
     }
 
     #[test]

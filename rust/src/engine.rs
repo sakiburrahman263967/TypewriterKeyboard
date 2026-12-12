@@ -118,6 +118,7 @@ pub struct Engine {
     top: f32,
     pad: f32,
     show_number_row: bool,
+    skipped_layouts: Vec<String>,
     pub voice: VoiceWriter,
 }
 
@@ -144,6 +145,7 @@ impl Engine {
             top: 0.0,
             pad: 0.0,
             show_number_row: true,
+            skipped_layouts: Vec::new(),
             voice: VoiceWriter::new(),
         }
     }
@@ -237,10 +239,22 @@ impl Engine {
         }
     }
 
+    /// Layouts (by id) that the language key skips. The current layout is never skipped.
+    pub fn set_skipped_layouts(&mut self, ids: Vec<String>) {
+        self.skipped_layouts = ids;
+    }
+
     fn next_layout(&mut self) {
-        if !self.layouts.is_empty() {
-            let n = (self.cur + 1) % self.layouts.len();
-            self.set_layout(n);
+        let total = self.layouts.len();
+        if total == 0 {
+            return;
+        }
+        for step in 1..=total {
+            let n = (self.cur + step) % total;
+            if n == self.cur || !self.skipped_layouts.contains(&self.layouts[n].id) {
+                self.set_layout(n);
+                return;
+            }
         }
     }
 
@@ -341,7 +355,7 @@ impl Engine {
                     if n == 0 {
                         k.label.clone()
                     } else {
-                        let l = &self.layouts[(self.cur + 1) % n];
+                        let l = &self.layouts[self.cur.min(n - 1)];
                         if l.short.is_empty() {
                             l.name.chars().take(2).collect()
                         } else {
@@ -350,7 +364,12 @@ impl Engine {
                     }
                 }
                 Kind::Layer => k.label.clone(),
-                Kind::Space | Kind::Gap => String::new(),
+                Kind::Space => self
+                    .layouts
+                    .get(self.cur)
+                    .map(|l| l.name.clone())
+                    .unwrap_or_default(),
+                Kind::Gap => String::new(),
             })
             .collect()
     }

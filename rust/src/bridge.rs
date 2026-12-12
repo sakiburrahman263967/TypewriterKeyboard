@@ -522,3 +522,15 @@ pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeBaseRowCount(
 ) -> jint {
     eng(h).base_row_count() as jint
 }
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_twkb_NativeBridge_nativeSetSkippedLayouts(
+    mut env: JNIEnv,
+    _this: JObject,
+    h: jlong,
+    ids_json: JString,
+) {
+    let json: String = env.get_string(&ids_json).map(|s| s.into()).unwrap_or_default();
+    let ids: Vec<String> = serde_json::from_str(&json).unwrap_or_default();
+    eng(h).set_skipped_layouts(ids);
+}
